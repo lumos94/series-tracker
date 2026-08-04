@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator } from 'react-native-paper';
 
@@ -12,6 +12,8 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Colors, Spacing } from '@/constants/theme';
 import { discoverTitles, getGenreOptions, type DiscoverItem, type DiscoverSort, type DiscoverType } from '@/api/tmdb';
+import { ensureShowFollowed, invalidateWatchState } from '@/lib/watch-status';
+import { markEntireShowWatched } from '@/lib/watch-actions';
 
 const typeOptions: { key: DiscoverType; label: string }[] = [
   { key: 'all', label: 'All' },
@@ -35,6 +37,7 @@ function useDebouncedValue<T>(value: T, delayMs: number) {
 }
 
 export default function DiscoverScreen() {
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState('');
   const [type, setType] = useState<DiscoverType>('all');
   const [sort, setSort] = useState<DiscoverSort>('popularity');
@@ -71,13 +74,20 @@ export default function DiscoverScreen() {
     setSelectedGenres((prev) => (prev.includes(id) ? prev.filter((g) => g !== id) : [...prev, id]));
   }
 
-  const hasFilters = query !== '' || type !== 'all' || selectedGenres.length > 0 || sort !== 'popularity';
-
-  function clearFilters() {
-    setQuery('');
+  function clearDiscoverFilters() {
     setType('all');
     setSort('popularity');
     setSelectedGenres([]);
+  }
+
+  async function markAllWatched(item: DiscoverItem) {
+    try {
+      ensureShowFollowed(queryClient, { id: item.id, name: item.title, posterPath: item.posterPath });
+      await markEntireShowWatched(queryClient, item.id);
+      invalidateWatchState(queryClient, item.id);
+    } catch (error) {
+      Alert.alert("Couldn't mark watched", error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (
@@ -149,13 +159,18 @@ export default function DiscoverScreen() {
                   />
                 ))}
               </View>
-            </View>
-          )}
 
-          {hasFilters && (
-            <Pressable onPress={clearFilters}>
-              <ThemedText type="linkPrimary">Clear all filters</ThemedText>
-            </Pressable>
+              <View style={styles.filterPanelFooter}>
+                <Pressable onPress={clearDiscoverFilters}>
+                  <ThemedText type="linkPrimary">Clear all filters</ThemedText>
+                </Pressable>
+                <Pressable style={styles.saveFiltersButton} onPress={() => setShowFilters(false)}>
+                  <ThemedText type="smallBold" style={{ color: Colors.dark.primaryForeground }}>
+                    Save
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
           )}
         </View>
 
@@ -185,7 +200,15 @@ export default function DiscoverScreen() {
           ListFooterComponent={result.isFetchingNextPage ? <ActivityIndicator style={styles.footerSpinner} /> : null}
           renderItem={({ item }) => (
             <View style={styles.gridItem}>
-              <PosterCard id={item.id} type={item.type} title={item.title} posterPath={item.posterPath} size="sm" fill />
+              <PosterCard
+                id={item.id}
+                type={item.type}
+                title={item.title}
+                posterPath={item.posterPath}
+                size="sm"
+                fill
+                onMarkAll={item.type === 'tv' ? () => markAllWatched(item) : undefined}
+              />
             </View>
           )}
         />
@@ -268,6 +291,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.two,
+  },
+  filterPanelFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  saveFiltersButton: {
+    borderRadius: 999,
+    backgroundColor: Colors.dark.primary,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
   },
   gridContent: {
     paddingHorizontal: Spacing.four,

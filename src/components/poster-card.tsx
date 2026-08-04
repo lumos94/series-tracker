@@ -1,9 +1,8 @@
+import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { Link } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { ProgressRing } from '@/components/progress-ring';
-import { StatusBadge } from '@/components/status-badge';
 import { ThemedText } from '@/components/themed-text';
 import { Colors, Spacing } from '@/constants/theme';
 import { posterUrl, type MediaType } from '@/api/tmdb';
@@ -15,18 +14,26 @@ const sizeConfig = {
   lg: { width: 176, height: 256 },
 } as const;
 
+const statusIconConfig: Record<WatchStatus, { icon: keyof typeof Ionicons.glyphMap; color: string }> = {
+  watching: { icon: 'play', color: Colors.dark.statusWatching },
+  completed: { icon: 'checkmark', color: Colors.dark.statusCompleted },
+  planned: { icon: 'bookmark', color: Colors.dark.statusPlanned },
+  dropped: { icon: 'close', color: Colors.dark.statusDropped },
+};
+
 export interface PosterCardProps {
   id: number;
   type: MediaType;
   title: string;
   posterPath: string | null;
   status?: WatchStatus;
-  progress?: number;
   size?: keyof typeof sizeConfig;
   fill?: boolean;
+  /** Shown as a small corner icon-button (TV items only, from the caller) — marks the entire show watched. */
+  onMarkAll?: () => void;
 }
 
-export function PosterCard({ id, type, title, posterPath, status, progress, size = 'md', fill = false }: PosterCardProps) {
+export function PosterCard({ id, type, title, posterPath, status, size = 'md', fill = false, onMarkAll }: PosterCardProps) {
   const poster = posterUrl(posterPath, size === 'lg' ? 'w342' : 'w185');
   const href = type === 'tv' ? ({ pathname: '/show/[id]', params: { id: String(id) } } as const) : ({ pathname: '/movie/[id]', params: { id: String(id) } } as const);
   const frameStyle = fill ? styles.frameFill : sizeConfig[size];
@@ -45,20 +52,22 @@ export function PosterCard({ id, type, title, posterPath, status, progress, size
             </View>
           )}
 
-          {status && <StatusBadge status={status} style={styles.badgeOverlay} />}
-
-          {progress !== undefined && progress > 0 && progress < 100 && (
-            <View style={styles.ringOverlay}>
-              <ProgressRing progress={progress} size="sm" />
+          {status && (
+            <View style={[styles.statusBadge, { backgroundColor: statusIconConfig[status].color }]}>
+              <Ionicons name={statusIconConfig[status].icon} size={12} color={Colors.dark.text} />
             </View>
           )}
 
-          {progress === 100 && (
-            <View style={styles.watchedOverlay}>
-              <View style={styles.watchedBadge}>
-                <ThemedText style={styles.watchedCheck}>✓</ThemedText>
-              </View>
-            </View>
+          {onMarkAll && (
+            <Pressable
+              onPress={(e) => {
+                e.stopPropagation();
+                onMarkAll();
+              }}
+              hitSlop={8}
+              style={styles.markAllButton}>
+              <Ionicons name="checkmark-done" size={13} color={Colors.dark.primary} />
+            </Pressable>
           )}
         </View>
         <ThemedText type="small" numberOfLines={2} style={styles.title}>
@@ -93,30 +102,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeOverlay: {
-    position: 'absolute',
-    left: Spacing.two,
-    top: Spacing.two,
-  },
-  ringOverlay: {
+  statusBadge: {
     position: 'absolute',
     right: Spacing.two,
     top: Spacing.two,
-  },
-  watchedOverlay: {
-    ...StyleSheet.absoluteFill,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(5, 5, 10, 0.4)',
   },
-  watchedBadge: {
-    borderRadius: 999,
-    backgroundColor: 'rgba(52, 211, 153, 0.9)',
-    padding: Spacing.two,
-  },
-  watchedCheck: {
-    color: '#05050a',
-    fontWeight: '700',
+  markAllButton: {
+    position: 'absolute',
+    right: Spacing.two,
+    bottom: Spacing.two,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(5, 5, 10, 0.75)',
+    borderWidth: 1,
+    borderColor: 'rgba(139, 92, 246, 0.4)',
   },
   title: {
     lineHeight: 18,

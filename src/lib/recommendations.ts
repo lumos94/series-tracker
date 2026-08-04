@@ -1,14 +1,15 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
 
 import {
   discoverByGenres,
   getMovieDetails,
   getSimilar,
   getTvDetails,
+  TmdbError,
   type DiscoverItem,
   type MediaType,
 } from '@/api/tmdb';
-import { getFollowedShows, getWatchedMovies } from '@/db/queries';
+import { getFollowedShows, getRecommendationWeightsRaw, getWatchedMovies, getWatchedShowSummaries, setRecommendationWeightsRaw } from '@/db/queries';
 import { computeEpisodeProgress, useWatchedEpisodeCounts, type WatchStatus } from '@/lib/watch-status';
 
 export interface UserHistoryInput {
@@ -42,7 +43,48 @@ export function buildGenreAffinity(history: UserHistoryInput[]): Map<number, num
   return affinity;
 }
 
-export function scoreCandidate(item: DiscoverItem, affinity: Map<number, number>, sourceProvenance = 0): ScoredDiscoverItem {
+/** Tunable coefficients behind the "Tune your algorithm" sheet, 0-100 each. */
+export interface RecommendationWeights {
+  genre: number;
+  similar: number;
+  progress: number;
+  popularity: number;
+  rating: number;
+  freshness: number;
+}
+
+/** The tuning sheet's slider default (matches the design prototype) — not what scoring defaults to, see LEGACY_DEFAULT_WEIGHTS. */
+export const DEFAULT_RECOMMENDATION_WEIGHTS: RecommendationWeights = {
+  genre: 40,
+  similar: 25,
+  progress: 20,
+  popularity: 15,
+  rating: 10,
+  freshness: 10,
+};
+
+/**
+ * Matches today's literal hardcoded scoring exactly (progress: 0, since there was no progress
+ * term before). This is scoreCandidate's real default, so recommendations don't change for any
+ * user until they explicitly open the tuning sheet and save new weights — deliberately different
+ * from DEFAULT_RECOMMENDATION_WEIGHTS, which is only the sheet's starting slider position.
+ */
+export const LEGACY_DEFAULT_WEIGHTS: RecommendationWeights = {
+  genre: 40,
+  similar: 25,
+  progress: 0,
+  popularity: 15,
+  rating: 10,
+  freshness: 10,
+};
+
+export function scoreCandidate(
+  item: DiscoverItem,
+  affinity: Map<number, number>,
+  sourceProvenance = 0,
+  progressScore = 0,
+  weights: RecommendationWeights = LEGACY_DEFAULT_WEIGHTS,
+): ScoredDiscoverItem {
   const matchedGenres = item.genreIds.filter((g) => affinity.has(g));
   const affinitySum = matchedGenres.reduce((sum, g) => sum + (affinity.get(g) ?? 0), 0);
   const maxAffinity = Math.max(1, ...Array.from(affinity.values()));
@@ -57,7 +99,13 @@ export function scoreCandidate(item: DiscoverItem, affinity: Map<number, number>
   const recencyScore = Math.max(0, Math.min(1, 1 - yearsAgo / 10));
 
   const provenanceScore = Math.min(1, sourceProvenance);
-  const score = genreScore * 40 + provenanceScore * 25 + popularityScore * 15 + ratingScore * 10 + recencyScore * 10;
+  const score =
+    genreScore * weights.genre +
+    provenanceScore * weights.similar +
+    progressScore * weights.progress +
+    popularityScore * weights.popularity +
+    ratingScore * weights.rating +
+    recencyScore * weights.freshness;
 
   return { ...item, score: Math.round(score) };
 }
@@ -76,7 +124,11 @@ export function sortByScore(items: ScoredDiscoverItem[]): ScoredDiscoverItem[] {
 }
 
 /** Builds recommendation sections from watch history — "because you watched X", genre trends, hidden gems, fresh releases. */
-export async function getRecommendationSections(history: UserHistoryInput[], limit = 10): Promise<RecommendationSection[]> {
+export async function getRecommendationSections(
+  history: UserHistoryInput[],
+  limit = 10,
+  weights: RecommendationWeights = LEGACY_DEFAULT_WEIGHTS,
+): Promise<RecommendationSection[]> {
   const affinity = buildGenreAffinity(history);
   const trackedIds = new Set(history.map((h) => h.id));
   const topGenres = Array.from(affinity.entries())
@@ -89,9 +141,11 @@ export async function getRecommendationSections(history: UserHistoryInput[], lim
   const similarSections = await Promise.all(
     sourceTitles.map(async (source) => {
       const results = await getSimilar(source.id, source.type);
+      // Boost candidates sourced from a show the user is actively mid-way through ("finish what you started").
+      const progressScore = source.status === 'watching' && source.progress > 0 && source.progress < 100 ? source.progress / 100 : 0;
       const items = results
         .filter((r) => !trackedIds.has(r.id))
-        .map((item) => scoreCandidate(item, affinity, 1.0));
+        .map((item) => scoreCandidate(item, affinity, 1.0, progressScore, weights));
       return {
         id: `because-you-watched-${source.id}`,
         title: `Because you watched ${source.title}`,
@@ -112,7 +166,7 @@ export async function getRecommendationSections(history: UserHistoryInput[], lim
       id: 'trending-in-your-genres',
       title: 'Trending in your top genres',
       items: sortByScore(
-        deduplicate(trending.filter((i) => !trackedIds.has(i.id)).map((i) => scoreCandidate(i, affinity, 0.3))),
+        deduplicate(trending.filter((i) => !trackedIds.has(i.id)).map((i) => scoreCandidate(i, affinity, 0.3, 0, weights))),
       ).slice(0, limit),
     });
 
@@ -123,7 +177,7 @@ export async function getRecommendationSections(history: UserHistoryInput[], lim
         deduplicate(
           hiddenGems
             .filter((i) => !trackedIds.has(i.id) && (i.popularity ?? 0) < 50)
-            .map((i) => scoreCandidate(i, affinity, 0.2)),
+            .map((i) => scoreCandidate(i, affinity, 0.2, 0, weights)),
         ),
       ).slice(0, limit),
     });
@@ -132,7 +186,7 @@ export async function getRecommendationSections(history: UserHistoryInput[], lim
       id: 'fresh-releases',
       title: 'Fresh releases for you',
       items: sortByScore(
-        deduplicate(freshReleases.filter((i) => !trackedIds.has(i.id)).map((i) => scoreCandidate(i, affinity, 0.25))),
+        deduplicate(freshReleases.filter((i) => !trackedIds.has(i.id)).map((i) => scoreCandidate(i, affinity, 0.25, 0, weights))),
       ).slice(0, limit),
     });
   }
@@ -194,15 +248,87 @@ export function useTrackedHistory() {
   return { history, isLoading };
 }
 
-export function useRecommendations(limit = 10) {
+/** null means "never explicitly saved" — kept distinct from any real (including legacy-matching) saved value. */
+function parseWeights(raw: string | null): RecommendationWeights | null {
+  if (!raw) return null;
+  try {
+    return { ...LEGACY_DEFAULT_WEIGHTS, ...JSON.parse(raw) };
+  } catch {
+    return null;
+  }
+}
+
+/** Reactive read of the persisted tuning weights (sync SQLite read, wrapped per the app's useQuery convention). `null` until the user explicitly saves. */
+export function useRecommendationWeights() {
+  return useQuery({
+    queryKey: ['recommendation-weights'],
+    queryFn: () => parseWeights(getRecommendationWeightsRaw()),
+  });
+}
+
+export function saveRecommendationWeights(weights: RecommendationWeights) {
+  setRecommendationWeightsRaw(JSON.stringify(weights));
+}
+
+export interface UseRecommendationsResult {
+  sections: RecommendationSection[];
+  isLoading: boolean;
+  query: UseQueryResult<RecommendationSection[]>;
+}
+
+export function useRecommendations(limit = 10): UseRecommendationsResult {
   const { history, isLoading: historyLoading } = useTrackedHistory();
+  const { data: persistedWeights } = useRecommendationWeights();
+  const weights = persistedWeights ?? LEGACY_DEFAULT_WEIGHTS;
   const historyKey = history.map((h) => `${h.type}-${h.id}-${h.status}-${h.progress}`).join(',');
 
-  const { data: sections = [], isLoading: sectionsLoading } = useQuery({
-    queryKey: ['recommendations', historyKey],
-    queryFn: () => getRecommendationSections(history, limit),
+  const query = useQuery({
+    queryKey: ['recommendations', historyKey, JSON.stringify(weights)],
+    queryFn: () => getRecommendationSections(history, limit, weights),
     enabled: !historyLoading,
   });
 
-  return { sections, isLoading: historyLoading || sectionsLoading };
+  return { sections: query.data ?? [], isLoading: historyLoading || query.isLoading, query };
+}
+
+export type StatusPillState = 'live' | 'cached' | 'slowed-down' | 'offline';
+
+/** Maps a recommendations query's live React Query state to a user-facing freshness indicator. */
+export function deriveStatusPill(query: UseQueryResult<RecommendationSection[]>): StatusPillState | null {
+  if (query.isError) {
+    return query.error instanceof TmdbError && query.error.status === 429 ? 'slowed-down' : 'offline';
+  }
+  if (query.status === 'pending') return null;
+  if (query.isFetching || query.isStale) return 'cached';
+  return 'live';
+}
+
+export interface InProgressShow {
+  id: number;
+  title: string;
+  posterPath: string | null;
+  progress: number;
+}
+
+/** Followed shows that are started but not finished, most-recently-watched first — the "Finish what you started" section. */
+export function useFinishWhatYouStarted(): InProgressShow[] {
+  const shows = getFollowedShows();
+  const summaries = getWatchedShowSummaries();
+  const lastWatchedAt = new Map(summaries.map((s) => [s.showId, s.lastWatchedAt]));
+
+  const showQueries = useQueries({
+    queries: shows.map((show) => ({ queryKey: ['tv', show.id], queryFn: () => getTvDetails(show.id) })),
+  });
+  const watchedCounts = useWatchedEpisodeCounts(shows.map((s) => s.id));
+
+  const items: (InProgressShow & { lastWatchedAt: string })[] = [];
+  shows.forEach((show, i) => {
+    const details = showQueries[i]?.data;
+    if (!details) return;
+    const progress = computeEpisodeProgress(details.seasons, watchedCounts[i] ?? 0);
+    if (progress <= 0 || progress >= 100) return;
+    items.push({ id: show.id, title: show.name, posterPath: show.posterPath, progress, lastWatchedAt: lastWatchedAt.get(show.id) ?? '' });
+  });
+
+  return items.sort((a, b) => b.lastWatchedAt.localeCompare(a.lastWatchedAt));
 }

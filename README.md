@@ -36,7 +36,10 @@ Because [TV Time](https://www.tvtime.com) is shutting down, and I refused to los
    ```
    EXPO_PUBLIC_TMDB_API_KEY=your_key_here
    EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=your_client_id_here
+   EXPO_PUBLIC_OMDB_API_KEY=your_key_here
    ```
+
+   The OMDB key (free, from [omdbapi.com](https://www.omdbapi.com/apikey.aspx)) powers the Rotten Tomatoes/IMDB ratings on episode detail screens. It's optional — those ratings just show "—" without it.
 
 3. Start the app
 

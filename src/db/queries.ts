@@ -251,6 +251,20 @@ export function setLastSyncedAt(isoDate: string) {
     .run();
 }
 
+const RECOMMENDATION_WEIGHTS_KEY = 'recommendationWeights';
+
+/** Raw JSON blob — shape owned by `src/lib/recommendations.ts` (RecommendationWeights), not this data-access layer. */
+export function getRecommendationWeightsRaw(): string | null {
+  return db.select().from(syncMeta).where(eq(syncMeta.key, RECOMMENDATION_WEIGHTS_KEY)).get()?.value ?? null;
+}
+
+export function setRecommendationWeightsRaw(json: string) {
+  db.insert(syncMeta)
+    .values({ key: RECOMMENDATION_WEIGHTS_KEY, value: json })
+    .onConflictDoUpdate({ target: syncMeta.key, set: { value: json } })
+    .run();
+}
+
 // --- Backup / restore ---
 
 export interface BackupPayload {

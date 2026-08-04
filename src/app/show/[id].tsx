@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator } from 'react-native-paper';
 
+import { BottomSheet } from '@/components/bottom-sheet';
 import { EpisodeRow } from '@/components/episode-row';
 import { ProgressRing } from '@/components/progress-ring';
 import { StatusBadge } from '@/components/status-badge';
@@ -27,7 +28,7 @@ import {
   removeFromWatchlist,
   unfollowShow,
 } from '@/db/queries';
-import { computeEpisodeProgress, useWatchedEpisodes } from '@/lib/watch-status';
+import { computeEpisodeProgress, ensureShowFollowed, invalidateWatchState, useWatchedEpisodes } from '@/lib/watch-status';
 import { getUnwatchedEpisodesBefore, markEntireShowWatched } from '@/lib/watch-actions';
 
 /** Cheap, sync heuristic (no network) for whether any episode before (targetSeason, targetEpisode) is still unwatched. */
@@ -52,8 +53,10 @@ function hasUnwatchedPrior(
 export default function ShowDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const tvId = Number(id);
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [selectedSeason, setSelectedSeason] = useState(1);
+  const [confirmSheet, setConfirmSheet] = useState<{ episodeNumber: number; runtimeMinutes: number | null } | null>(null);
 
   const { data, isLoading, isError } = useQuery({ queryKey: ['tv', tvId], queryFn: () => getTvDetails(tvId) });
   const { data: followed = false } = useQuery({ queryKey: ['is-followed', tvId], queryFn: () => isShowFollowed(tvId) });
@@ -74,13 +77,6 @@ export default function ShowDetailScreen() {
 
   const watchedCount = useWatchedEpisodes(tvId).length;
 
-  function invalidateWatchState() {
-    queryClient.invalidateQueries({ queryKey: ['watched-episodes', tvId] });
-    queryClient.invalidateQueries({ queryKey: ['followed-shows'] });
-    queryClient.invalidateQueries({ queryKey: ['watched-shows'] });
-    queryClient.invalidateQueries({ queryKey: ['watch-stats'] });
-  }
-
   function toggleFollow() {
     if (!data) return;
     if (followed) unfollowShow(tvId);
@@ -98,20 +94,24 @@ export default function ShowDetailScreen() {
   }
 
   function markSingleEpisodeWatched(episodeNumber: number, runtimeMinutes: number | null) {
+    if (!data) return;
+    ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
     markEpisodeWatched(tvId, selectedSeason, episodeNumber, runtimeMinutes);
-    invalidateWatchState();
+    invalidateWatchState(queryClient, tvId);
   }
 
   async function markWithPriorEpisodes(episodeNumber: number, runtimeMinutes: number | null) {
+    if (!data) return;
+    ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
     const priorEntries = await getUnwatchedEpisodesBefore(queryClient, tvId, selectedSeason, episodeNumber);
     markEpisodesWatched(tvId, [...priorEntries, { seasonNumber: selectedSeason, episodeNumber, runtimeMinutes }]);
-    invalidateWatchState();
+    invalidateWatchState(queryClient, tvId);
   }
 
   function toggleEpisode(episodeNumber: number) {
     if (watchedNumbers.includes(episodeNumber)) {
       markEpisodeUnwatched(tvId, selectedSeason, episodeNumber);
-      invalidateWatchState();
+      invalidateWatchState(queryClient, tvId);
       return;
     }
 
@@ -119,27 +119,28 @@ export default function ShowDetailScreen() {
     const watched = getWatchedEpisodesForShow(tvId);
 
     if (hasUnwatchedPrior(watched, seasons, selectedSeason, episodeNumber)) {
-      Alert.alert('Earlier episodes unwatched', 'There are earlier episodes of this show marked unwatched. Mark those as watched too?', [
-        { text: 'No, just this one', style: 'cancel', onPress: () => markSingleEpisodeWatched(episodeNumber, runtimeMinutes) },
-        { text: 'Yes, mark all', onPress: () => markWithPriorEpisodes(episodeNumber, runtimeMinutes) },
-      ]);
+      setConfirmSheet({ episodeNumber, runtimeMinutes });
       return;
     }
     markSingleEpisodeWatched(episodeNumber, runtimeMinutes);
   }
 
   function markSeasonWatched() {
-    if (!seasonData) return;
+    if (!seasonData || !data) return;
+    ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
     markEpisodesWatched(
       tvId,
       seasonData.episodes.map((e) => ({ seasonNumber: selectedSeason, episodeNumber: e.episode_number, runtimeMinutes: e.runtime })),
     );
-    invalidateWatchState();
+    invalidateWatchState(queryClient, tvId);
   }
 
   const markShowWatchedMutation = useMutation({
-    mutationFn: () => markEntireShowWatched(queryClient, tvId),
-    onSuccess: invalidateWatchState,
+    mutationFn: () => {
+      if (data) ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
+      return markEntireShowWatched(queryClient, tvId);
+    },
+    onSuccess: () => invalidateWatchState(queryClient, tvId),
     onError: (error: Error) => Alert.alert("Couldn't mark watched", error.message),
   });
 
@@ -275,12 +276,44 @@ export default function ShowDetailScreen() {
                 key={episode.id}
                 episode={episode}
                 watched={watchedNumbers.includes(episode.episode_number)}
+                onPress={() =>
+                  router.push({
+                    pathname: '/episode/[tvId]/[season]/[episode]',
+                    params: { tvId: String(tvId), season: String(selectedSeason), episode: String(episode.episode_number) },
+                  })
+                }
                 onToggle={() => toggleEpisode(episode.episode_number)}
               />
             ))}
           </View>
         </ScrollView>
       </SafeAreaView>
+
+      <BottomSheet visible={!!confirmSheet} onClose={() => setConfirmSheet(null)} title="Earlier episodes unwatched">
+        <ThemedText type="default" themeColor="textSecondary">
+          There are earlier episodes of this show marked unwatched. Mark those as watched too?
+        </ThemedText>
+        <View style={styles.confirmActions}>
+          <Pressable
+            style={styles.confirmPrimary}
+            onPress={() => {
+              if (confirmSheet) markWithPriorEpisodes(confirmSheet.episodeNumber, confirmSheet.runtimeMinutes);
+              setConfirmSheet(null);
+            }}>
+            <ThemedText type="smallBold" style={{ color: Colors.dark.primaryForeground }}>
+              Mark all previous
+            </ThemedText>
+          </Pressable>
+          <Pressable
+            style={styles.confirmSecondary}
+            onPress={() => {
+              if (confirmSheet) markSingleEpisodeWatched(confirmSheet.episodeNumber, confirmSheet.runtimeMinutes);
+              setConfirmSheet(null);
+            }}>
+            <ThemedText type="smallBold">Just this one</ThemedText>
+          </Pressable>
+        </View>
+      </BottomSheet>
     </ThemedView>
   );
 }
@@ -434,5 +467,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.four,
     marginTop: Spacing.two,
     gap: Spacing.one,
+  },
+  confirmActions: {
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
+  confirmPrimary: {
+    borderRadius: 999,
+    paddingVertical: Spacing.three - 3,
+    alignItems: 'center',
+    backgroundColor: Colors.dark.primary,
+  },
+  confirmSecondary: {
+    borderRadius: 999,
+    paddingVertical: Spacing.three - 3,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.15)',
   },
 });

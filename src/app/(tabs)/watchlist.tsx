@@ -204,7 +204,7 @@ export default function WatchlistScreen() {
           }
           renderItem={({ item }) => (
             <View style={styles.gridItem}>
-              <PosterCard id={item.id} type={item.type} title={item.title} posterPath={item.posterPath} status={item.status} progress={item.progress} size="sm" fill />
+              <PosterCard id={item.id} type={item.type} title={item.title} posterPath={item.posterPath} status={item.status} size="sm" fill />
             </View>
           )}
         />

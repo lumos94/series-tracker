@@ -1,6 +1,6 @@
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query';
 
-import { getWatchedEpisodesForShow } from '@/db/queries';
+import { followShow, getWatchedEpisodesForShow, isShowFollowed } from '@/db/queries';
 
 export type WatchStatus = 'watching' | 'completed' | 'planned' | 'dropped';
 
@@ -58,4 +58,20 @@ export function deriveMovieStatus(params: { watched: boolean; watchlisted: boole
 export function computeEpisodeProgress(seasons: { season_number: number; episode_count: number }[], watchedCount: number): number {
   const total = seasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + s.episode_count, 0);
   return total > 0 ? Math.min(100, Math.round((watchedCount / total) * 100)) : 0;
+}
+
+/** Marking any episode watched implies intent to track the show — auto-follow if it isn't already. */
+export function ensureShowFollowed(queryClient: QueryClient, show: { id: number; name: string; posterPath: string | null }) {
+  if (isShowFollowed(show.id)) return;
+  followShow(show);
+  queryClient.invalidateQueries({ queryKey: ['is-followed', show.id] });
+  queryClient.invalidateQueries({ queryKey: ['followed-shows'] });
+}
+
+/** Shared invalidation after any mark-watched/unwatched write, so Show Detail, Episode Detail, and Home stay in sync. */
+export function invalidateWatchState(queryClient: QueryClient, showId: number) {
+  queryClient.invalidateQueries({ queryKey: ['watched-episodes', showId] });
+  queryClient.invalidateQueries({ queryKey: ['followed-shows'] });
+  queryClient.invalidateQueries({ queryKey: ['watched-shows'] });
+  queryClient.invalidateQueries({ queryKey: ['watch-stats'] });
 }

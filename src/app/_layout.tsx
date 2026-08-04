@@ -64,6 +64,10 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="show/[id]" options={{ title: '', headerTransparent: true, headerTintColor: Colors.dark.text }} />
             <Stack.Screen name="movie/[id]" options={{ title: '', headerTransparent: true, headerTintColor: Colors.dark.text }} />
+            <Stack.Screen
+              name="episode/[tvId]/[season]/[episode]"
+              options={{ title: '', headerTransparent: true, headerTintColor: Colors.dark.text }}
+            />
             <Stack.Screen name="stats" options={{ title: 'Stats' }} />
           </Stack>
         </PaperProvider>

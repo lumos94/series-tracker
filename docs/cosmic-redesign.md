@@ -41,7 +41,7 @@ One coordinate gotcha worth remembering for future on-device testing: `adb exec-
 
 ## Known follow-ups (not yet done)
 
-- **Episode detail popup**: tapping an episode on the show detail screen should open a modal with the episode's still image, title, air date, overview, rating, and a "Mark as Watched"/"Mark as Unwatched" toggle — currently only the inline `EpisodeRow` tap target exists. Requested but not yet built as of this doc.
+- ~~**Episode detail popup**~~ — done, became a full screen rather than a modal. See [watchlog-upgrades.md](watchlog-upgrades.md).
 - **General visual polish pass**: subtler animations/transitions, richer use of the gradient/glow accents, better empty states — requested but not yet built; a Lovable design request for this was attempted but blocked by the workspace being out of Lovable credits.
 - `react-native-paper` is still a dependency with a couple of leftover usages (see [architecture.md](architecture.md)) — not fully removed.
 - M5 follow-ups from [proposal.md](proposal.md) (installing the release APK on an actual phone, backing up `release.keystore`) remain outstanding and are unrelated to this redesign.
