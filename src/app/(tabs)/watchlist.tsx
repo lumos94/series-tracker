@@ -1,14 +1,15 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FilterChip } from '@/components/filter-chip';
 import { PosterCard } from '@/components/poster-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Spacing } from '@/constants/theme';
+import { Colors, Spacing } from '@/constants/theme';
 import { getMovieDetails, getTvDetails, type MediaType } from '@/api/tmdb';
 import { getFollowedShows, getWatchedMovies, getWatchlist } from '@/db/queries';
 import { computeEpisodeProgress, useWatchedEpisodeCounts, type WatchStatus } from '@/lib/watch-status';
@@ -125,6 +126,7 @@ export default function WatchlistScreen() {
   const [type, setType] = useState<TypeFilter>('all');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [sort, setSort] = useState<SortKey>('recent');
+  const [showFilters, setShowFilters] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -153,6 +155,11 @@ export default function WatchlistScreen() {
     return list;
   }, [entries, type, status, sort]);
 
+  function clearWatchlistFilters() {
+    setStatus('all');
+    setSort('recent');
+  }
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
@@ -166,25 +173,59 @@ export default function WatchlistScreen() {
             {typeOptions.map((option) => (
               <FilterChip key={option.key} label={option.label} active={type === option.key} onPress={() => setType(option.key)} />
             ))}
+            <Pressable
+              onPress={() => setShowFilters((v) => !v)}
+              style={[styles.filtersButton, (showFilters || status !== 'all') && styles.filtersButtonActive]}>
+              <Ionicons name="options-outline" size={14} color={Colors.dark.text} />
+              <ThemedText type="smallBold">Filters</ThemedText>
+              {status !== 'all' && (
+                <View style={styles.filterCount}>
+                  <ThemedText type="small" style={{ color: Colors.dark.primaryForeground, fontSize: 10 }}>
+                    1
+                  </ThemedText>
+                </View>
+              )}
+            </Pressable>
           </View>
 
-          <View style={styles.chipRow}>
-            {statusOptions.map((option) => (
-              <FilterChip
-                key={option.key}
-                size="sm"
-                label={statusCounts[option.key] ? `${option.label} · ${statusCounts[option.key]}` : option.label}
-                active={status === option.key}
-                onPress={() => setStatus(option.key)}
-              />
-            ))}
-          </View>
+          {showFilters && (
+            <View style={styles.filterPanel}>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
+                STATUS
+              </ThemedText>
+              <View style={styles.chipRow}>
+                {statusOptions.map((option) => (
+                  <FilterChip
+                    key={option.key}
+                    size="sm"
+                    label={statusCounts[option.key] ? `${option.label} · ${statusCounts[option.key]}` : option.label}
+                    active={status === option.key}
+                    onPress={() => setStatus(option.key)}
+                  />
+                ))}
+              </View>
 
-          <View style={styles.chipRow}>
-            {sortOptions.map((option) => (
-              <FilterChip key={option.key} size="sm" label={option.label} active={sort === option.key} onPress={() => setSort(option.key)} />
-            ))}
-          </View>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
+                SORT BY
+              </ThemedText>
+              <View style={styles.chipRow}>
+                {sortOptions.map((option) => (
+                  <FilterChip key={option.key} size="sm" label={option.label} active={sort === option.key} onPress={() => setSort(option.key)} />
+                ))}
+              </View>
+
+              <View style={styles.filterPanelFooter}>
+                <Pressable onPress={clearWatchlistFilters}>
+                  <ThemedText type="linkPrimary">Clear all filters</ThemedText>
+                </Pressable>
+                <Pressable style={styles.saveFiltersButton} onPress={() => setShowFilters(false)}>
+                  <ThemedText type="smallBold" style={{ color: Colors.dark.primaryForeground }}>
+                    Save
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
+          )}
         </View>
 
         <FlatList
@@ -229,6 +270,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.two,
+    alignItems: 'center',
+  },
+  filtersButton: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: Colors.dark.cosmicSurface,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+  },
+  filtersButtonActive: {
+    borderColor: 'rgba(139, 92, 246, 0.5)',
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+  },
+  filterCount: {
+    backgroundColor: Colors.dark.primary,
+    borderRadius: 999,
+    paddingHorizontal: 5,
+  },
+  filterPanel: {
+    borderRadius: Spacing.three,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(15, 15, 26, 0.5)',
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  filterLabel: {
+    fontSize: 11,
+    letterSpacing: 0.5,
+  },
+  filterPanelFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  saveFiltersButton: {
+    borderRadius: 999,
+    backgroundColor: Colors.dark.primary,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
   },
   gridContent: {
     paddingHorizontal: Spacing.four,
