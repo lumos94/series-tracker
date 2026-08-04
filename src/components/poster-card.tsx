@@ -29,11 +29,9 @@ export interface PosterCardProps {
   status?: WatchStatus;
   size?: keyof typeof sizeConfig;
   fill?: boolean;
-  /** Shown as a small corner icon-button (TV items only, from the caller) — marks the entire show watched. */
-  onMarkAll?: () => void;
 }
 
-export function PosterCard({ id, type, title, posterPath, status, size = 'md', fill = false, onMarkAll }: PosterCardProps) {
+export function PosterCard({ id, type, title, posterPath, status, size = 'md', fill = false }: PosterCardProps) {
   const poster = posterUrl(posterPath, size === 'lg' ? 'w342' : 'w185');
   const href = type === 'tv' ? ({ pathname: '/show/[id]', params: { id: String(id) } } as const) : ({ pathname: '/movie/[id]', params: { id: String(id) } } as const);
   const frameStyle = fill ? styles.frameFill : sizeConfig[size];
@@ -58,17 +56,6 @@ export function PosterCard({ id, type, title, posterPath, status, size = 'md', f
             </View>
           )}
 
-          {onMarkAll && (
-            <Pressable
-              onPress={(e) => {
-                e.stopPropagation();
-                onMarkAll();
-              }}
-              hitSlop={8}
-              style={styles.markAllButton}>
-              <Ionicons name="checkmark-done" size={13} color={Colors.dark.primary} />
-            </Pressable>
-          )}
         </View>
         <ThemedText type="small" numberOfLines={2} style={styles.title}>
           {title}
@@ -111,19 +98,6 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  markAllButton: {
-    position: 'absolute',
-    right: Spacing.two,
-    bottom: Spacing.two,
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(5, 5, 10, 0.75)',
-    borderWidth: 1,
-    borderColor: 'rgba(139, 92, 246, 0.4)',
   },
   title: {
     lineHeight: 18,
