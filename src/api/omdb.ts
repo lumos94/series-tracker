@@ -38,9 +38,27 @@ export async function getEpisodeImdbRating(
   return data.imdbRating && data.imdbRating !== 'N/A' ? data.imdbRating : null;
 }
 
-/** Series-level Rotten Tomatoes score, reused across every episode of a show. */
-export async function getSeriesRottenTomatoes(seriesImdbId: string): Promise<string | null> {
-  const data = await omdbFetch({ i: seriesImdbId });
-  if (data.Response === 'False') return null;
-  return data.Ratings?.find((r) => r.Source === 'Rotten Tomatoes')?.Value ?? null;
+export interface TitleRatings {
+  imdb: string | null;
+  rottenTomatoes: string | null;
+}
+
+/**
+ * Title-level IMDB + Rotten Tomatoes, for a movie or a whole series.
+ *
+ * Heads-up on coverage: OMDB carries Rotten Tomatoes for essentially every movie, but almost
+ * never for a series (Breaking Bad is one of the rare ones — Game of Thrones, Stranger Things,
+ * Friends and most others come back IMDB-only). A missing RT score on a show is expected data,
+ * not a failure, so callers should omit the badge rather than render a permanent "—".
+ *
+ * For TV this doubles as the series-level RT lookup reused across every episode of that show —
+ * episode-level RT effectively doesn't exist in OMDB.
+ */
+export async function getTitleRatings(imdbId: string): Promise<TitleRatings> {
+  const data = await omdbFetch({ i: imdbId });
+  if (data.Response === 'False') return { imdb: null, rottenTomatoes: null };
+  return {
+    imdb: data.imdbRating && data.imdbRating !== 'N/A' ? data.imdbRating : null,
+    rottenTomatoes: data.Ratings?.find((r) => r.Source === 'Rotten Tomatoes')?.Value ?? null,
+  };
 }

@@ -167,11 +167,25 @@ export interface TvDetails {
   poster_path: string | null;
   backdrop_path: string | null;
   first_air_date: string | null;
+  last_air_date: string | null;
+  /** TMDB's production status: "Returning Series" | "Ended" | "Canceled" | "In Production" | "Planned" | "Pilot". */
+  status: string | null;
+  in_production: boolean;
   vote_average: number;
   genres: { id: number; name: string }[];
   seasons: Season[];
   cast: CastMember[];
   next_episode_to_air: NextEpisodeToAir | null;
+}
+
+/**
+ * Whether a show has finished airing for good. "Ended" and "Canceled" are final; everything else
+ * ("Returning Series", "In Production", …) means more episodes are expected, so a viewer who has
+ * watched everything released so far is caught up rather than done.
+ */
+export function isShowFinished(details: Pick<TvDetails, 'status' | 'in_production'>): boolean {
+  if (details.in_production) return false;
+  return details.status === 'Ended' || details.status === 'Canceled';
 }
 
 interface RawAggregateCastMember {
@@ -181,8 +195,11 @@ interface RawAggregateCastMember {
   roles?: { character: string }[];
 }
 
-interface RawTvDetails extends Omit<TvDetails, 'cast'> {
+interface RawTvDetails extends Omit<TvDetails, 'cast' | 'last_air_date' | 'status' | 'in_production'> {
   aggregate_credits?: { cast: RawAggregateCastMember[] };
+  last_air_date?: string | null;
+  status?: string | null;
+  in_production?: boolean;
 }
 
 export async function getTvDetails(id: number): Promise<TvDetails> {
@@ -190,6 +207,9 @@ export async function getTvDetails(id: number): Promise<TvDetails> {
   const { aggregate_credits, ...rest } = raw;
   return {
     ...rest,
+    last_air_date: rest.last_air_date ?? null,
+    status: rest.status ?? null,
+    in_production: rest.in_production ?? false,
     cast: (aggregate_credits?.cast ?? []).map((member) => ({
       id: member.id,
       name: member.name,

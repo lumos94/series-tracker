@@ -55,6 +55,20 @@ export async function getUnwatchedEpisodesBefore(
   return entries;
 }
 
+/** Every unwatched episode in one season. Fetches the season if it isn't in cache, so this works
+ *  from a collapsed season row that has never been opened. */
+export async function getUnwatchedEpisodesInSeason(
+  queryClient: QueryClient,
+  tvId: number,
+  seasonNumber: number,
+): Promise<EpisodeEntry[]> {
+  const season = await fetchSeason(queryClient, tvId, seasonNumber);
+  const isWatched = watchedChecker(tvId);
+  return season.episodes
+    .filter((episode) => !isWatched(seasonNumber, episode.episode_number))
+    .map((episode) => ({ seasonNumber, episodeNumber: episode.episode_number, runtimeMinutes: episode.runtime }));
+}
+
 /** Every unwatched episode across the whole series. */
 export async function getAllUnwatchedEpisodes(queryClient: QueryClient, tvId: number): Promise<EpisodeEntry[]> {
   const tv = await fetchTv(queryClient, tvId);

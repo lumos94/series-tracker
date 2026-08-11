@@ -7,14 +7,15 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator } from 'react-native-paper';
 
-import { getEpisodeImdbRating, getSeriesRottenTomatoes } from '@/api/omdb';
-import { backdropUrl, getEpisodeDetails, getExternalIds, getSeasonDetails, getTvDetails, posterUrl } from '@/api/tmdb';
+import { getEpisodeImdbRating } from '@/api/omdb';
+import { backdropUrl, getEpisodeDetails, getSeasonDetails, getTvDetails, posterUrl } from '@/api/tmdb';
 import { FilterChip } from '@/components/filter-chip';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Colors, Spacing } from '@/constants/theme';
 import { getWatchedEpisodeNumbers, markEpisodeUnwatched, markEpisodeWatched } from '@/db/queries';
 import { formatCountdown, isUnaired } from '@/lib/format-air-date';
+import { useTitleRatings } from '@/lib/title-ratings';
 import { ensureShowFollowed, invalidateWatchState } from '@/lib/watch-status';
 
 export default function EpisodeDetailScreen() {
@@ -41,19 +42,13 @@ export default function EpisodeDetailScreen() {
   });
   const watched = watchedNumbers.includes(episodeNumber);
 
-  const { data: externalIds } = useQuery({ queryKey: ['external-ids', 'tv', tvId], queryFn: () => getExternalIds(tvId, 'tv') });
-  const imdbId = externalIds?.imdb_id ?? null;
+  // Series-level ratings, shared with show detail via the same query keys. Rotten Tomatoes only
+  // exists per-series in OMDB, so it's reused across every episode of this show.
+  const { imdbId, rottenTomatoes: seriesRtRating } = useTitleRatings(tvId, 'tv');
 
   const { data: episodeImdbRating } = useQuery({
     queryKey: ['omdb', 'episode', imdbId, season, episodeNumber],
     queryFn: () => getEpisodeImdbRating(imdbId!, season, episodeNumber),
-    enabled: !!imdbId,
-    retry: false,
-    staleTime: 1000 * 60 * 60 * 24,
-  });
-  const { data: seriesRtRating } = useQuery({
-    queryKey: ['omdb', 'series-rt', imdbId],
-    queryFn: () => getSeriesRottenTomatoes(imdbId!),
     enabled: !!imdbId,
     retry: false,
     staleTime: 1000 * 60 * 60 * 24,
@@ -131,6 +126,14 @@ export default function EpisodeDetailScreen() {
   const trailer = episode.videos[0] ?? null;
   const cast = tvDetails?.cast.slice(0, 6) ?? [];
 
+  // Sources with no data are dropped, not shown as "—" — OMDB has no Rotten Tomatoes score for
+  // most series, and a permanent dash reads as a broken integration.
+  const ratingTiles = [
+    { label: 'TMDB', value: episode.vote_average ? episode.vote_average.toFixed(1) : null },
+    { label: 'Rotten Tomatoes', value: seriesRtRating },
+    { label: 'IMDB', value: episodeImdbRating },
+  ].filter((tile): tile is { label: string; value: string } => !!tile.value);
+
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea} edges={['bottom']}>
@@ -155,11 +158,13 @@ export default function EpisodeDetailScreen() {
             </ThemedText>
           </View>
 
-          <View style={styles.ratingsRow}>
-            <RatingTile label="TMDB" value={episode.vote_average ? episode.vote_average.toFixed(1) : null} />
-            <RatingTile label="Rotten Tomatoes" value={seriesRtRating} />
-            <RatingTile label="IMDB" value={episodeImdbRating} />
-          </View>
+          {ratingTiles.length > 0 && (
+            <View style={styles.ratingsRow}>
+              {ratingTiles.map((tile) => (
+                <RatingTile key={tile.label} label={tile.label} value={tile.value} />
+              ))}
+            </View>
+          )}
 
           {trailer && (
             <Pressable style={styles.trailerButton} onPress={() => openBrowserAsync(trailer.url)}>
@@ -242,14 +247,14 @@ export default function EpisodeDetailScreen() {
   );
 }
 
-function RatingTile({ label, value }: { label: string; value: string | null | undefined }) {
+function RatingTile({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.ratingTile}>
       <ThemedText type="small" themeColor="textSecondary" style={styles.ratingLabel} numberOfLines={1}>
         {label.toUpperCase()}
       </ThemedText>
       <ThemedText type="subtitle" style={styles.ratingValue}>
-        {value ?? '—'}
+        {value}
       </ThemedText>
     </View>
   );

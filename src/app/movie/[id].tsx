@@ -6,6 +6,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator } from 'react-native-paper';
 
+import { RatingBadges } from '@/components/rating-badges';
 import { StatusBadge } from '@/components/status-badge';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -19,6 +20,7 @@ import {
   markMovieWatched,
   removeFromWatchlist,
 } from '@/db/queries';
+import { useTitleRatings } from '@/lib/title-ratings';
 
 export default function MovieDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -28,6 +30,7 @@ export default function MovieDetailScreen() {
   const { data, isLoading, isError } = useQuery({ queryKey: ['movie', movieId], queryFn: () => getMovieDetails(movieId) });
   const { data: watched = false } = useQuery({ queryKey: ['is-movie-watched', movieId], queryFn: () => isMovieWatched(movieId) });
   const { data: watchlisted = false } = useQuery({ queryKey: ['is-watchlisted', 'movie', movieId], queryFn: () => isInWatchlist(movieId, 'movie') });
+  const ratings = useTitleRatings(movieId, 'movie');
 
   function toggleWatched() {
     if (!data) return;
@@ -83,22 +86,27 @@ export default function MovieDetailScreen() {
               {status && <StatusBadge status={status} style={styles.statusBadge} />}
               <ThemedText type="subtitle">{data.title}</ThemedText>
               <View style={styles.metaRow}>
-                <ThemedText type="small" themeColor="textSecondary">
-                  ★ {data.vote_average?.toFixed(1) ?? '—'}
-                </ThemedText>
                 {data.release_date && (
                   <ThemedText type="small" themeColor="textSecondary">
-                    · {data.release_date.slice(0, 4)}
+                    {data.release_date.slice(0, 4)}
                   </ThemedText>
                 )}
                 {data.runtime ? (
                   <ThemedText type="small" themeColor="textSecondary">
-                    · {hours}h {minutes}m
+                    {data.release_date ? ' · ' : ''}
+                    {hours}h {minutes}m
                   </ThemedText>
                 ) : null}
               </View>
             </View>
           </View>
+
+          <RatingBadges
+            tmdb={data.vote_average}
+            imdb={ratings.imdb}
+            rottenTomatoes={ratings.rottenTomatoes}
+            style={styles.ratingBadges}
+          />
 
           <View style={styles.actionRow}>
             <Pressable onPress={toggleWatched} style={[styles.primaryButton, watched && styles.primaryButtonActive]}>
@@ -181,6 +189,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 2,
+  },
+  ratingBadges: {
+    paddingHorizontal: Spacing.four,
+    marginTop: Spacing.three,
   },
   actionRow: {
     flexDirection: 'row',

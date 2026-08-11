@@ -17,6 +17,7 @@ const sizeConfig = {
 const statusIconConfig: Record<WatchStatus, { icon: keyof typeof Ionicons.glyphMap; color: string }> = {
   watching: { icon: 'play', color: Colors.dark.statusWatching },
   completed: { icon: 'checkmark', color: Colors.dark.statusCompleted },
+  tbc: { icon: 'hourglass', color: Colors.dark.statusTbc },
   planned: { icon: 'bookmark', color: Colors.dark.statusPlanned },
   dropped: { icon: 'close', color: Colors.dark.statusDropped },
 };

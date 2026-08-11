@@ -68,6 +68,13 @@ export function markEpisodeUnwatched(showId: number, seasonNumber: number, episo
     .run();
 }
 
+/** Clears every watched episode in one season. Counterpart to bulk-marking a season watched. */
+export function markSeasonUnwatched(showId: number, seasonNumber: number) {
+  db.delete(episodesWatched)
+    .where(and(eq(episodesWatched.showId, showId), eq(episodesWatched.seasonNumber, seasonNumber)))
+    .run();
+}
+
 export interface EpisodeEntry {
   seasonNumber: number;
   episodeNumber: number;

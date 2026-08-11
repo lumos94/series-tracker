@@ -11,6 +11,23 @@ export function isUnaired(airDate: string | null | undefined): boolean {
   return daysUntil(airDate) > 0;
 }
 
+/**
+ * A show's airing span: "2018–2026" for one that has ended, "2020–Present" while it's still
+ * running, or a bare "2019" when it started and finished in the same year. Null without a start.
+ */
+export function formatYearRange(
+  firstAirDate: string | null | undefined,
+  lastAirDate: string | null | undefined,
+  finished: boolean,
+): string | null {
+  const start = firstAirDate?.slice(0, 4);
+  if (!start) return null;
+  if (!finished) return `${start}–Present`;
+
+  const end = lastAirDate?.slice(0, 4);
+  return !end || end === start ? start : `${start}–${end}`;
+}
+
 /** "Tomorrow" / "In N days" for a future air date. Returns null for past/today dates. */
 export function formatCountdown(airDate: string | null | undefined): string | null {
   if (!airDate) return null;

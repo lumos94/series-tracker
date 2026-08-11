@@ -10,9 +10,9 @@ import { PosterCard } from '@/components/poster-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Colors, Spacing } from '@/constants/theme';
-import { getMovieDetails, getTvDetails, type MediaType } from '@/api/tmdb';
+import { getMovieDetails, getTvDetails, isShowFinished, type MediaType } from '@/api/tmdb';
 import { getFollowedShows, getWatchedMovies, getWatchlist } from '@/db/queries';
-import { computeEpisodeProgress, useWatchedEpisodeCounts, type WatchStatus } from '@/lib/watch-status';
+import { computeEpisodeProgress, deriveShowStatus, useWatchedEpisodeCounts, type WatchStatus } from '@/lib/watch-status';
 
 interface Entry {
   id: number;
@@ -52,11 +52,15 @@ function useWatchlistEntries() {
       const followedShow = followed.find((s) => s.id === id);
       const watchlistEntry = watchlistTv.find((w) => w.tmdbId === id);
       const progress = computeEpisodeProgress(details.seasons, watchedCounts[i] ?? 0);
-      const status: WatchStatus = followedShow
-        ? progress >= 100 && details.seasons.some((s) => s.season_number > 0)
-          ? 'completed'
-          : 'watching'
-        : 'planned';
+      const totalEpisodes = details.seasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + s.episode_count, 0);
+      const status =
+        deriveShowStatus({
+          followed: !!followedShow,
+          watchlisted: true,
+          watchedCount: watchedCounts[i] ?? 0,
+          totalEpisodes,
+          finished: isShowFinished(details),
+        }) ?? 'planned';
       list.push({
         id,
         type: 'tv',
@@ -109,6 +113,7 @@ const statusOptions: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'Any status' },
   { key: 'watching', label: 'Watching' },
   { key: 'completed', label: 'Completed' },
+  { key: 'tbc', label: 'TBC' },
   { key: 'planned', label: 'Planned' },
 ];
 

@@ -2,7 +2,8 @@ import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query';
 
 import { followShow, getWatchedEpisodesForShow, isShowFollowed } from '@/db/queries';
 
-export type WatchStatus = 'watching' | 'completed' | 'planned' | 'dropped';
+/** `tbc` = every released episode watched, but the show is still running and more are coming. */
+export type WatchStatus = 'watching' | 'completed' | 'tbc' | 'planned' | 'dropped';
 
 /**
  * `getWatchedEpisodesForShow` is a synchronous SQLite read, not a React state or prop —
@@ -32,18 +33,24 @@ export function useWatchedEpisodeCounts(showIds: number[]): number[] {
 
 /**
  * Our data model doesn't track an explicit per-title status (no "dropped" concept) —
- * status is derived from follow/watch state. A show is "completed" once every known
- * episode is watched, "watching" while followed with partial or no progress, and
- * "planned" when it's only on the watchlist.
+ * status is derived from follow/watch state. A show is "watching" while followed with partial
+ * progress, and "planned" when it's only on the watchlist. Once every released episode is
+ * watched it splits on whether the show itself is over: a finished show is "completed", while
+ * one still in production is "tbc" — you're caught up, but there's more coming.
  */
 export function deriveShowStatus(params: {
   followed: boolean;
   watchlisted: boolean;
   watchedCount: number;
   totalEpisodes: number;
+  /** From `isShowFinished(tvDetails)`. Defaults to treating the show as over, so callers without
+   *  TMDB production data keep the old completed/watching behavior. */
+  finished?: boolean;
 }): WatchStatus | undefined {
   if (params.followed) {
-    return params.totalEpisodes > 0 && params.watchedCount >= params.totalEpisodes ? 'completed' : 'watching';
+    const caughtUp = params.totalEpisodes > 0 && params.watchedCount >= params.totalEpisodes;
+    if (!caughtUp) return 'watching';
+    return params.finished ?? true ? 'completed' : 'tbc';
   }
   if (params.watchlisted) return 'planned';
   return undefined;
