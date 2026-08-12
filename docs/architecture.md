@@ -27,7 +27,7 @@ Five bottom tabs (`src/components/app-tabs.tsx`, native `NativeTabs`; `app-tabs.
 | Watchlist | `src/app/(tabs)/watchlist.tsx` | Unified grid of followed shows + watched movies + watchlist-only items, with type/status/sort filter chips |
 | Settings | `src/app/(tabs)/settings.tsx` | Drive backup/restore controls, last-synced time, TMDB attribution |
 
-Plus non-tab routes: `src/app/show/[id].tsx`, `src/app/movie/[id].tsx` (detail screens — backdrop hero, rating badges, follow/watchlist/mark-watched actions; the show screen's episode browser is a single-expand season accordion, each season row carrying a whole-season watched toggle), `src/app/episode/[tvId]/[season]/[episode].tsx` (episode detail — TMDB/RT/IMDB rating tiles, trailer, cast/guest stars, mark watched, prev/next nav across season boundaries), and `src/app/stats.tsx` (episodes/movies watched, shows following, estimated hours watched).
+Plus non-tab routes: `src/app/show/[id].tsx`, `src/app/movie/[id].tsx` (detail screens — backdrop hero, rating badges, follow/watchlist/mark-watched actions; the show screen's episode browser is a single-expand season accordion that starts fully folded, each season row carrying a whole-season watched toggle), `src/app/episode/[tvId]/[season]/[episode].tsx` (episode detail — TMDB/RT/IMDB rating tiles, trailer, cast/guest stars, mark watched, prev/next nav across season boundaries), and `src/app/stats.tsx` (episodes/movies watched, shows following, estimated hours watched).
 
 There is **no separate watched/watchlist-by-type screen anymore** — `watched/movies.tsx`, `watched/series.tsx`, `watchlist/movies.tsx`, `watchlist/series.tsx` were deleted during the cosmic redesign and folded into the single Watchlist tab with filter chips instead.
 

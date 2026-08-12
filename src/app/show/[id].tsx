@@ -64,9 +64,10 @@ export default function ShowDetailScreen() {
   const tvId = Number(id);
   const router = useRouter();
   const queryClient = useQueryClient();
-  /** Only one season is open at a time — a show like One Piece has 20+ seasons, and every open
-   *  season means another TMDB season fetch plus hundreds of rows of scroll. */
-  const [expandedSeason, setExpandedSeason] = useState<number | null>(1);
+  /** Every season starts folded, and only one opens at a time — a show like One Piece has 20+
+   *  seasons, and each open season means another TMDB season fetch plus hundreds of rows of
+   *  scroll. Folded by default also keeps the whole season list visible without scrolling. */
+  const [expandedSeason, setExpandedSeason] = useState<number | null>(null);
   const [confirmSheet, setConfirmSheet] = useState<ConfirmTarget | null>(null);
 
   const { data, isLoading, isError } = useQuery({ queryKey: ['tv', tvId], queryFn: () => getTvDetails(tvId) });
