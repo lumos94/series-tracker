@@ -1,19 +1,21 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Image } from 'expo-image';
-import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator } from 'react-native-paper';
 
+import { BottomSheet } from '@/components/bottom-sheet';
 import { EpisodeRow } from '@/components/episode-row';
 import { ProgressRing } from '@/components/progress-ring';
+import { RatingBadges } from '@/components/rating-badges';
 import { StatusBadge } from '@/components/status-badge';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Colors, Spacing } from '@/constants/theme';
-import { backdropUrl, getSeasonDetails, getTvDetails, posterUrl, type Season } from '@/api/tmdb';
+import { backdropUrl, getSeasonDetails, getTvDetails, isShowFinished, posterUrl, type Season } from '@/api/tmdb';
 import {
   addToWatchlist,
   followShow,
@@ -24,11 +26,19 @@ import {
   markEpisodesWatched,
   markEpisodeUnwatched,
   markEpisodeWatched,
+  markSeasonUnwatched,
   removeFromWatchlist,
   unfollowShow,
 } from '@/db/queries';
-import { computeEpisodeProgress, useWatchedEpisodes } from '@/lib/watch-status';
-import { getUnwatchedEpisodesBefore, markEntireShowWatched } from '@/lib/watch-actions';
+import { useTitleRatings } from '@/lib/title-ratings';
+import { computeEpisodeProgress, deriveShowStatus, ensureShowFollowed, invalidateWatchState, useWatchedEpisodes } from '@/lib/watch-status';
+import { formatYearRange } from '@/lib/format-air-date';
+import { getUnwatchedEpisodesBefore, getUnwatchedEpisodesInSeason, markEntireShowWatched } from '@/lib/watch-actions';
+
+/** What the "earlier episodes unwatched" sheet is confirming — a single episode, or a whole season. */
+type ConfirmTarget =
+  | { kind: 'episode'; episodeNumber: number; runtimeMinutes: number | null }
+  | { kind: 'season'; seasonNumber: number };
 
 /** Cheap, sync heuristic (no network) for whether any episode before (targetSeason, targetEpisode) is still unwatched. */
 function hasUnwatchedPrior(
@@ -52,8 +62,13 @@ function hasUnwatchedPrior(
 export default function ShowDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const tvId = Number(id);
+  const router = useRouter();
   const queryClient = useQueryClient();
-  const [selectedSeason, setSelectedSeason] = useState(1);
+  /** Every season starts folded, and only one opens at a time — a show like One Piece has 20+
+   *  seasons, and each open season means another TMDB season fetch plus hundreds of rows of
+   *  scroll. Folded by default also keeps the whole season list visible without scrolling. */
+  const [expandedSeason, setExpandedSeason] = useState<number | null>(null);
+  const [confirmSheet, setConfirmSheet] = useState<ConfirmTarget | null>(null);
 
   const { data, isLoading, isError } = useQuery({ queryKey: ['tv', tvId], queryFn: () => getTvDetails(tvId) });
   const { data: followed = false } = useQuery({ queryKey: ['is-followed', tvId], queryFn: () => isShowFollowed(tvId) });
@@ -62,24 +77,30 @@ export default function ShowDetailScreen() {
   const seasons = data?.seasons.filter((s) => s.season_number > 0) ?? [];
 
   const { data: seasonData, isFetching: isFetchingSeason } = useQuery({
-    queryKey: ['season', tvId, selectedSeason],
-    queryFn: () => getSeasonDetails(tvId, selectedSeason),
-    enabled: seasons.length > 0,
+    queryKey: ['season', tvId, expandedSeason],
+    queryFn: () => getSeasonDetails(tvId, expandedSeason!),
+    enabled: expandedSeason != null,
   });
 
   const { data: watchedNumbers = [] } = useQuery({
-    queryKey: ['watched-episodes', tvId, selectedSeason],
-    queryFn: () => getWatchedEpisodeNumbers(tvId, selectedSeason),
+    queryKey: ['watched-episodes', tvId, expandedSeason],
+    queryFn: () => getWatchedEpisodeNumbers(tvId, expandedSeason!),
+    enabled: expandedSeason != null,
   });
 
-  const watchedCount = useWatchedEpisodes(tvId).length;
+  const watchedEpisodes = useWatchedEpisodes(tvId);
+  const watchedCount = watchedEpisodes.length;
+  const ratings = useTitleRatings(tvId, 'tv');
 
-  function invalidateWatchState() {
-    queryClient.invalidateQueries({ queryKey: ['watched-episodes', tvId] });
-    queryClient.invalidateQueries({ queryKey: ['followed-shows'] });
-    queryClient.invalidateQueries({ queryKey: ['watched-shows'] });
-    queryClient.invalidateQueries({ queryKey: ['watch-stats'] });
-  }
+  /** Per-season watched tallies for the collapsed rows, derived from the show-wide watch list
+   *  so a closed season never costs a TMDB fetch. */
+  const watchedBySeason = useMemo(() => {
+    const counts: Record<number, number> = {};
+    for (const episode of watchedEpisodes) {
+      counts[episode.seasonNumber] = (counts[episode.seasonNumber] ?? 0) + 1;
+    }
+    return counts;
+  }, [watchedEpisodes]);
 
   function toggleFollow() {
     if (!data) return;
@@ -98,48 +119,77 @@ export default function ShowDetailScreen() {
   }
 
   function markSingleEpisodeWatched(episodeNumber: number, runtimeMinutes: number | null) {
-    markEpisodeWatched(tvId, selectedSeason, episodeNumber, runtimeMinutes);
-    invalidateWatchState();
+    if (!data || expandedSeason == null) return;
+    ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
+    markEpisodeWatched(tvId, expandedSeason, episodeNumber, runtimeMinutes);
+    invalidateWatchState(queryClient, tvId);
   }
 
   async function markWithPriorEpisodes(episodeNumber: number, runtimeMinutes: number | null) {
-    const priorEntries = await getUnwatchedEpisodesBefore(queryClient, tvId, selectedSeason, episodeNumber);
-    markEpisodesWatched(tvId, [...priorEntries, { seasonNumber: selectedSeason, episodeNumber, runtimeMinutes }]);
-    invalidateWatchState();
+    if (!data || expandedSeason == null) return;
+    ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
+    const priorEntries = await getUnwatchedEpisodesBefore(queryClient, tvId, expandedSeason, episodeNumber);
+    markEpisodesWatched(tvId, [...priorEntries, { seasonNumber: expandedSeason, episodeNumber, runtimeMinutes }]);
+    invalidateWatchState(queryClient, tvId);
   }
 
   function toggleEpisode(episodeNumber: number) {
+    if (expandedSeason == null) return;
+
     if (watchedNumbers.includes(episodeNumber)) {
-      markEpisodeUnwatched(tvId, selectedSeason, episodeNumber);
-      invalidateWatchState();
+      markEpisodeUnwatched(tvId, expandedSeason, episodeNumber);
+      invalidateWatchState(queryClient, tvId);
       return;
     }
 
     const runtimeMinutes = seasonData?.episodes.find((e) => e.episode_number === episodeNumber)?.runtime ?? null;
     const watched = getWatchedEpisodesForShow(tvId);
 
-    if (hasUnwatchedPrior(watched, seasons, selectedSeason, episodeNumber)) {
-      Alert.alert('Earlier episodes unwatched', 'There are earlier episodes of this show marked unwatched. Mark those as watched too?', [
-        { text: 'No, just this one', style: 'cancel', onPress: () => markSingleEpisodeWatched(episodeNumber, runtimeMinutes) },
-        { text: 'Yes, mark all', onPress: () => markWithPriorEpisodes(episodeNumber, runtimeMinutes) },
-      ]);
+    if (hasUnwatchedPrior(watched, seasons, expandedSeason, episodeNumber)) {
+      setConfirmSheet({ kind: 'episode', episodeNumber, runtimeMinutes });
       return;
     }
     markSingleEpisodeWatched(episodeNumber, runtimeMinutes);
   }
 
-  function markSeasonWatched() {
-    if (!seasonData) return;
-    markEpisodesWatched(
-      tvId,
-      seasonData.episodes.map((e) => ({ seasonNumber: selectedSeason, episodeNumber: e.episode_number, runtimeMinutes: e.runtime })),
-    );
-    invalidateWatchState();
+  const markSeasonMutation = useMutation({
+    mutationFn: async ({ seasonNumber, includePrior }: { seasonNumber: number; includePrior: boolean }) => {
+      if (data) ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
+      const prior = includePrior ? await getUnwatchedEpisodesBefore(queryClient, tvId, seasonNumber, 1) : [];
+      const own = await getUnwatchedEpisodesInSeason(queryClient, tvId, seasonNumber);
+      const entries = [...prior, ...own];
+      if (entries.length > 0) markEpisodesWatched(tvId, entries);
+    },
+    onSuccess: () => invalidateWatchState(queryClient, tvId),
+    onError: (error: Error) => Alert.alert("Couldn't mark season watched", error.message),
+  });
+
+  /**
+   * Whole-season toggle on the season row. Mirrors `toggleEpisode`: unmarking is immediate, and
+   * marking asks about earlier unwatched episodes first — "before season N" being everything in
+   * seasons 1..N-1, which is exactly `getUnwatchedEpisodesBefore(…, N, 1)`.
+   */
+  function toggleSeason(seasonNumber: number, episodeCount: number, complete: boolean) {
+    if (complete) {
+      markSeasonUnwatched(tvId, seasonNumber);
+      invalidateWatchState(queryClient, tvId);
+      return;
+    }
+    if (episodeCount === 0) return;
+
+    if (hasUnwatchedPrior(getWatchedEpisodesForShow(tvId), seasons, seasonNumber, 1)) {
+      setConfirmSheet({ kind: 'season', seasonNumber });
+      return;
+    }
+    markSeasonMutation.mutate({ seasonNumber, includePrior: false });
   }
 
   const markShowWatchedMutation = useMutation({
-    mutationFn: () => markEntireShowWatched(queryClient, tvId),
-    onSuccess: invalidateWatchState,
+    mutationFn: () => {
+      if (data) ensureShowFollowed(queryClient, { id: tvId, name: data.name, posterPath: data.poster_path });
+      return markEntireShowWatched(queryClient, tvId);
+    },
+    onSuccess: () => invalidateWatchState(queryClient, tvId),
     onError: (error: Error) => Alert.alert("Couldn't mark watched", error.message),
   });
 
@@ -163,7 +213,9 @@ export default function ShowDetailScreen() {
   const poster = posterUrl(data.poster_path);
   const totalEpisodes = seasons.reduce((sum, s) => sum + s.episode_count, 0);
   const progress = computeEpisodeProgress(data.seasons, watchedCount);
-  const status = followed ? (progress >= 100 && totalEpisodes > 0 ? 'completed' : 'watching') : watchlisted ? 'planned' : undefined;
+  const finished = isShowFinished(data);
+  const status = deriveShowStatus({ followed, watchlisted, watchedCount, totalEpisodes, finished });
+  const yearRange = formatYearRange(data.first_air_date, data.last_air_date, finished);
 
   return (
     <ThemedView style={styles.container}>
@@ -180,20 +232,24 @@ export default function ShowDetailScreen() {
               {status && <StatusBadge status={status} style={styles.statusBadge} />}
               <ThemedText type="subtitle">{data.name}</ThemedText>
               <View style={styles.metaRow}>
-                <ThemedText type="small" themeColor="textSecondary">
-                  ★ {data.vote_average?.toFixed(1) ?? '—'}
-                </ThemedText>
-                {data.first_air_date && (
+                {yearRange && (
                   <ThemedText type="small" themeColor="textSecondary">
-                    · {data.first_air_date.slice(0, 4)}
+                    {yearRange} ·{' '}
                   </ThemedText>
                 )}
                 <ThemedText type="small" themeColor="textSecondary">
-                  · {seasons.length} season{seasons.length === 1 ? '' : 's'}
+                  {seasons.length} season{seasons.length === 1 ? '' : 's'}
                 </ThemedText>
               </View>
             </View>
           </View>
+
+          <RatingBadges
+            tmdb={data.vote_average}
+            imdb={ratings.imdb}
+            rottenTomatoes={ratings.rottenTomatoes}
+            style={styles.ratingBadges}
+          />
 
           <View style={styles.actionRow}>
             <Pressable onPress={toggleFollow} style={[styles.primaryButton, followed && styles.primaryButtonActive]}>
@@ -246,41 +302,108 @@ export default function ShowDetailScreen() {
             </Pressable>
           </View>
 
-          <View style={styles.seasonChips}>
-            {seasons.map((season) => (
-              <Pressable
-                key={season.id}
-                onPress={() => setSelectedSeason(season.season_number)}
-                style={[styles.seasonChip, selectedSeason === season.season_number && styles.seasonChipActive]}>
-                <ThemedText
-                  type="smallBold"
-                  style={selectedSeason === season.season_number ? { color: Colors.dark.primaryForeground } : { color: Colors.dark.textSecondary }}>
-                  {season.name}
-                </ThemedText>
-              </Pressable>
-            ))}
-          </View>
+          <View style={styles.seasonList}>
+            {seasons.map((season) => {
+              const expanded = expandedSeason === season.season_number;
+              const seasonWatched = Math.min(watchedBySeason[season.season_number] ?? 0, season.episode_count);
+              const seasonComplete = season.episode_count > 0 && seasonWatched >= season.episode_count;
+              const seasonPending =
+                markSeasonMutation.isPending && markSeasonMutation.variables?.seasonNumber === season.season_number;
 
-          {isFetchingSeason && <ActivityIndicator style={styles.seasonSpinner} />}
+              return (
+                <View key={season.id} style={[styles.seasonCard, expanded && styles.seasonCardExpanded]}>
+                  <Pressable
+                    onPress={() => setExpandedSeason(expanded ? null : season.season_number)}
+                    style={styles.seasonHeader}>
+                    <Ionicons
+                      name={expanded ? 'chevron-down' : 'chevron-forward'}
+                      size={16}
+                      color={Colors.dark.textSecondary}
+                    />
+                    <View style={styles.seasonHeaderText}>
+                      <ThemedText type="smallBold">{season.name}</ThemedText>
+                      <ThemedText type="small" themeColor="textSecondary">
+                        {seasonWatched} / {season.episode_count} watched
+                      </ThemedText>
+                    </View>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        toggleSeason(season.season_number, season.episode_count, seasonComplete);
+                      }}
+                      disabled={seasonPending}
+                      hitSlop={8}
+                      style={[styles.seasonCheck, seasonComplete && styles.seasonCheckWatched]}>
+                      {seasonPending ? (
+                        <ActivityIndicator size={16} />
+                      ) : seasonComplete ? (
+                        <ThemedText style={styles.seasonCheckMark}>✓</ThemedText>
+                      ) : null}
+                    </Pressable>
+                  </Pressable>
 
-          {!isFetchingSeason && seasonData && seasonData.episodes.length > 0 && (
-            <Pressable onPress={markSeasonWatched} style={styles.markSeasonButton}>
-              <ThemedText type="linkPrimary">Mark season watched</ThemedText>
-            </Pressable>
-          )}
+                  {expanded && (
+                    <View style={styles.seasonBody}>
+                      {isFetchingSeason && <ActivityIndicator style={styles.seasonSpinner} />}
 
-          <View style={styles.episodeList}>
-            {seasonData?.episodes.map((episode) => (
-              <EpisodeRow
-                key={episode.id}
-                episode={episode}
-                watched={watchedNumbers.includes(episode.episode_number)}
-                onToggle={() => toggleEpisode(episode.episode_number)}
-              />
-            ))}
+                      {!isFetchingSeason && seasonData && seasonData.episodes.length > 0 && (
+                        <View style={styles.episodeList}>
+                          {seasonData.episodes.map((episode) => (
+                            <EpisodeRow
+                              key={episode.id}
+                              episode={episode}
+                              watched={watchedNumbers.includes(episode.episode_number)}
+                              onPress={() =>
+                                router.push({
+                                  pathname: '/episode/[tvId]/[season]/[episode]',
+                                  params: {
+                                    tvId: String(tvId),
+                                    season: String(season.season_number),
+                                    episode: String(episode.episode_number),
+                                  },
+                                })
+                              }
+                              onToggle={() => toggleEpisode(episode.episode_number)}
+                            />
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </View>
+              );
+            })}
           </View>
         </ScrollView>
       </SafeAreaView>
+
+      <BottomSheet visible={!!confirmSheet} onClose={() => setConfirmSheet(null)} title="Earlier episodes unwatched">
+        <ThemedText type="default" themeColor="textSecondary">
+          There are earlier episodes of this show marked unwatched. Mark those as watched too?
+        </ThemedText>
+        <View style={styles.confirmActions}>
+          <Pressable
+            style={styles.confirmPrimary}
+            onPress={() => {
+              if (confirmSheet?.kind === 'episode') markWithPriorEpisodes(confirmSheet.episodeNumber, confirmSheet.runtimeMinutes);
+              if (confirmSheet?.kind === 'season') markSeasonMutation.mutate({ seasonNumber: confirmSheet.seasonNumber, includePrior: true });
+              setConfirmSheet(null);
+            }}>
+            <ThemedText type="smallBold" style={{ color: Colors.dark.primaryForeground }}>
+              Mark all previous
+            </ThemedText>
+          </Pressable>
+          <Pressable
+            style={styles.confirmSecondary}
+            onPress={() => {
+              if (confirmSheet?.kind === 'episode') markSingleEpisodeWatched(confirmSheet.episodeNumber, confirmSheet.runtimeMinutes);
+              if (confirmSheet?.kind === 'season') markSeasonMutation.mutate({ seasonNumber: confirmSheet.seasonNumber, includePrior: false });
+              setConfirmSheet(null);
+            }}>
+            <ThemedText type="smallBold">{confirmSheet?.kind === 'season' ? 'Just this season' : 'Just this one'}</ThemedText>
+          </Pressable>
+        </View>
+      </BottomSheet>
     </ThemedView>
   );
 }
@@ -336,6 +459,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 2,
+  },
+  ratingBadges: {
+    paddingHorizontal: Spacing.four,
+    marginTop: Spacing.three,
   },
   actionRow: {
     flexDirection: 'row',
@@ -407,32 +534,76 @@ const styles = StyleSheet.create({
     minHeight: 24,
     justifyContent: 'center',
   },
-  seasonChips: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.two,
+  seasonList: {
     paddingHorizontal: Spacing.four,
+    gap: Spacing.two,
   },
-  seasonChip: {
-    borderRadius: 999,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: 6,
+  seasonCard: {
+    borderRadius: Spacing.three,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
     backgroundColor: Colors.dark.cosmicSurface,
+    overflow: 'hidden',
   },
-  seasonChipActive: {
-    backgroundColor: Colors.dark.primary,
+  seasonCardExpanded: {
+    borderColor: 'rgba(139, 92, 246, 0.35)',
+  },
+  seasonHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.three - 2,
+  },
+  seasonHeaderText: {
+    flex: 1,
+    gap: 1,
+  },
+  seasonBody: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.06)',
+    paddingBottom: Spacing.two,
+  },
+  seasonCheck: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 2,
+    borderColor: 'rgba(163, 163, 184, 0.3)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  seasonCheckWatched: {
+    borderColor: Colors.dark.statusCompleted,
+    backgroundColor: 'rgba(52, 211, 153, 0.2)',
+  },
+  seasonCheckMark: {
+    color: Colors.dark.statusCompleted,
+    fontWeight: '700',
   },
   seasonSpinner: {
-    marginTop: Spacing.four,
-  },
-  markSeasonButton: {
-    paddingHorizontal: Spacing.four,
-    marginTop: Spacing.three,
-    alignSelf: 'flex-start',
+    marginVertical: Spacing.four,
   },
   episodeList: {
-    paddingHorizontal: Spacing.four,
+    paddingHorizontal: Spacing.one,
     marginTop: Spacing.two,
     gap: Spacing.one,
+  },
+  confirmActions: {
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
+  confirmPrimary: {
+    borderRadius: 999,
+    paddingVertical: Spacing.three - 3,
+    alignItems: 'center',
+    backgroundColor: Colors.dark.primary,
+  },
+  confirmSecondary: {
+    borderRadius: 999,
+    paddingVertical: Spacing.three - 3,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.15)',
   },
 });

@@ -20,6 +20,7 @@ The other files here are historical decision records — they explain *why* spec
 - [branding-and-release-build.md](branding-and-release-build.md) — M5: app renaming, icon/splash asset generation, and how the signed release APK is built locally.
 - [search-and-watchlists.md](search-and-watchlists.md) — M6: the movie/series search split, per-type watched/watchlist screens, and bulk mark-watched — later superseded by the cosmic redesign, kept for the still-current catch-up logic it introduced.
 - [cosmic-redesign.md](cosmic-redesign.md) — the visual redesign that replaced the original Material/Paper UI with a custom dark "cosmic" theme, added the For You recommendations tab, and restructured Discover/Watchlist.
+- [watchlog-upgrades.md](watchlog-upgrades.md) — episode detail screen, inline mark-watched from Home, OMDB ratings integration, and tunable/persisted recommendation scoring, implemented from a Claude Design clickable prototype.
 
 Milestones are numbered in the order they actually shipped (M0 → M6), not by importance — later docs frequently supersede earlier ones on specific screens/features while the underlying data layer carries forward. Where that's happened, each doc says so explicitly at the top.
 

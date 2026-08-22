@@ -7,6 +7,7 @@ import type { WatchStatus } from '@/lib/watch-status';
 const config: Record<WatchStatus, { label: string; color: string }> = {
   watching: { label: 'Watching', color: Colors.dark.statusWatching },
   completed: { label: 'Completed', color: Colors.dark.statusCompleted },
+  tbc: { label: 'TBC', color: Colors.dark.statusTbc },
   planned: { label: 'Planned', color: Colors.dark.statusPlanned },
   dropped: { label: 'Dropped', color: Colors.dark.statusDropped },
 };

@@ -5,12 +5,27 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Colors, Spacing } from '@/constants/theme';
 import { posterUrl, type Episode } from '@/api/tmdb';
+import { formatCountdown, isUnaired } from '@/lib/format-air-date';
 
-export function EpisodeRow({ episode, watched, onToggle }: { episode: Episode; watched: boolean; onToggle: () => void }) {
+export function EpisodeRow({
+  episode,
+  watched,
+  onPress,
+  onToggle,
+}: {
+  episode: Episode;
+  watched: boolean;
+  onPress: () => void;
+  onToggle: () => void;
+}) {
   const still = posterUrl(episode.still_path, 'w185');
+  const unaired = isUnaired(episode.air_date);
+  const countdown = formatCountdown(episode.air_date);
 
   return (
-    <Pressable onPress={onToggle} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}>
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, unaired && styles.rowUnaired, pressed && styles.rowPressed]}>
       <View style={styles.stillFrame}>
         {still ? (
           <Image source={{ uri: still }} style={styles.still} contentFit="cover" />
@@ -21,11 +36,9 @@ export function EpisodeRow({ episode, watched, onToggle }: { episode: Episode; w
             </ThemedText>
           </ThemedView>
         )}
-        {watched && (
-          <View style={styles.watchedOverlay}>
-            <View style={styles.checkBadge}>
-              <ThemedText style={styles.checkMark}>✓</ThemedText>
-            </View>
+        {!watched && unaired && countdown && (
+          <View style={styles.countdownPill}>
+            <ThemedText style={styles.countdownText}>{countdown}</ThemedText>
           </View>
         )}
       </View>
@@ -51,9 +64,17 @@ export function EpisodeRow({ episode, watched, onToggle }: { episode: Episode; w
         )}
       </View>
 
-      <View style={[styles.checkCircle, watched && styles.checkCircleWatched]}>
-        {watched && <ThemedText style={styles.checkCircleMark}>✓</ThemedText>}
-      </View>
+      {!unaired && (
+        <Pressable
+          onPress={(e) => {
+            e.stopPropagation();
+            onToggle();
+          }}
+          hitSlop={8}
+          style={[styles.checkCircle, watched && styles.checkCircleWatched]}>
+          {watched && <ThemedText style={styles.checkCircleMark}>✓</ThemedText>}
+        </Pressable>
+      )}
     </Pressable>
   );
 }
@@ -69,6 +90,23 @@ const styles = StyleSheet.create({
   rowPressed: {
     opacity: 0.7,
   },
+  rowUnaired: {
+    opacity: 0.5,
+  },
+  countdownPill: {
+    position: 'absolute',
+    left: 4,
+    top: 4,
+    borderRadius: 999,
+    backgroundColor: 'rgba(5, 5, 10, 0.75)',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  countdownText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: Colors.dark.primary,
+  },
   stillFrame: {
     width: 112,
     height: 64,
@@ -83,22 +121,6 @@ const styles = StyleSheet.create({
   },
   stillFallback: {
     fontSize: 10,
-  },
-  watchedOverlay: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(5, 5, 10, 0.5)',
-  },
-  checkBadge: {
-    borderRadius: 999,
-    backgroundColor: Colors.dark.statusCompleted,
-    padding: 4,
-  },
-  checkMark: {
-    color: '#05050a',
-    fontSize: 10,
-    fontWeight: '700',
   },
   text: {
     flex: 1,

@@ -68,6 +68,13 @@ export function markEpisodeUnwatched(showId: number, seasonNumber: number, episo
     .run();
 }
 
+/** Clears every watched episode in one season. Counterpart to bulk-marking a season watched. */
+export function markSeasonUnwatched(showId: number, seasonNumber: number) {
+  db.delete(episodesWatched)
+    .where(and(eq(episodesWatched.showId, showId), eq(episodesWatched.seasonNumber, seasonNumber)))
+    .run();
+}
+
 export interface EpisodeEntry {
   seasonNumber: number;
   episodeNumber: number;
@@ -248,6 +255,20 @@ export function setLastSyncedAt(isoDate: string) {
   db.insert(syncMeta)
     .values({ key: LAST_SYNCED_AT_KEY, value: isoDate })
     .onConflictDoUpdate({ target: syncMeta.key, set: { value: isoDate } })
+    .run();
+}
+
+const RECOMMENDATION_WEIGHTS_KEY = 'recommendationWeights';
+
+/** Raw JSON blob — shape owned by `src/lib/recommendations.ts` (RecommendationWeights), not this data-access layer. */
+export function getRecommendationWeightsRaw(): string | null {
+  return db.select().from(syncMeta).where(eq(syncMeta.key, RECOMMENDATION_WEIGHTS_KEY)).get()?.value ?? null;
+}
+
+export function setRecommendationWeightsRaw(json: string) {
+  db.insert(syncMeta)
+    .values({ key: RECOMMENDATION_WEIGHTS_KEY, value: json })
+    .onConflictDoUpdate({ target: syncMeta.key, set: { value: json } })
     .run();
 }
 

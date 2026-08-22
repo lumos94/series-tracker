@@ -28,6 +28,7 @@ const cosmic = {
 
   statusWatching: '#f5b342',
   statusCompleted: '#34d399',
+  statusTbc: '#2dd4bf',
   statusPlanned: '#60a5fa',
   statusDropped: '#e0735c',
 } as const;

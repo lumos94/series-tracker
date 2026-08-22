@@ -1,42 +1,39 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useQueries } from '@tanstack/react-query';
 import { Link } from 'expo-router';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ActivityIndicator } from 'react-native-paper';
 
 import { HorizontalList } from '@/components/horizontal-list';
 import { PosterCard } from '@/components/poster-card';
+import { StatusPill } from '@/components/status-pill';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { TuneAlgorithmSheet } from '@/components/tune-algorithm-sheet';
 import { Colors, Spacing } from '@/constants/theme';
-import { getTvDetails } from '@/api/tmdb';
 import { getFollowedShows } from '@/db/queries';
-import { useRecommendations } from '@/lib/recommendations';
-import { computeEpisodeProgress, useWatchedEpisodeCounts } from '@/lib/watch-status';
+import { deriveStatusPill, useFinishWhatYouStarted, useRecommendations } from '@/lib/recommendations';
 
 function ContinueWatching() {
   const shows = getFollowedShows();
-  const queries = useQueries({
-    queries: shows.map((show) => ({ queryKey: ['tv', show.id], queryFn: () => getTvDetails(show.id) })),
-  });
-  const watchedCounts = useWatchedEpisodeCounts(shows.map((s) => s.id));
 
   if (shows.length === 0) return null;
 
   return (
     <HorizontalList title="Continue Watching">
-      {shows.map((show, i) => {
-        const details = queries[i]?.data;
-        const progress = details ? computeEpisodeProgress(details.seasons, watchedCounts[i] ?? 0) : 0;
-        return <PosterCard key={show.id} id={show.id} type="tv" title={show.name} posterPath={show.posterPath} status="watching" progress={progress} size="md" />;
-      })}
+      {shows.map((show) => (
+        <PosterCard key={show.id} id={show.id} type="tv" title={show.name} posterPath={show.posterPath} status="watching" size="md" />
+      ))}
     </HorizontalList>
   );
 }
 
 export default function ForYouScreen() {
-  const { sections, isLoading } = useRecommendations(10);
+  const { sections, isLoading, query } = useRecommendations(10);
+  const statusPill = deriveStatusPill(query);
+  const finishWhatYouStarted = useFinishWhatYouStarted();
+  const [tuningOpen, setTuningOpen] = useState(false);
 
   return (
     <ThemedView style={styles.container}>
@@ -48,15 +45,36 @@ export default function ForYouScreen() {
               For You
             </ThemedText>
           </View>
-          <Link href="/discover" asChild>
-            <Pressable style={styles.searchButton}>
-              <Ionicons name="search" size={16} color={Colors.dark.textSecondary} />
+          <View style={styles.headerActions}>
+            <Pressable style={styles.searchButton} onPress={() => setTuningOpen(true)}>
+              <Ionicons name="options-outline" size={16} color={Colors.dark.textSecondary} />
             </Pressable>
-          </Link>
+            <Link href="/discover" asChild>
+              <Pressable style={styles.searchButton}>
+                <Ionicons name="search" size={16} color={Colors.dark.textSecondary} />
+              </Pressable>
+            </Link>
+          </View>
         </View>
+
+        {statusPill && (
+          <View style={styles.pillWrap}>
+            <StatusPill state={statusPill} />
+          </View>
+        )}
 
         <ScrollView contentContainerStyle={styles.scrollContent}>
           <ContinueWatching />
+
+          {finishWhatYouStarted.length > 0 && (
+            <HorizontalList
+              title="Finish what you started"
+              subtitle={`Because you're ${finishWhatYouStarted[0].progress}% into ${finishWhatYouStarted[0].title}`}>
+              {finishWhatYouStarted.map((show) => (
+                <PosterCard key={show.id} id={show.id} type="tv" title={show.title} posterPath={show.posterPath} status="watching" size="md" />
+              ))}
+            </HorizontalList>
+          )}
 
           {isLoading && (
             <View style={styles.loading}>
@@ -84,6 +102,8 @@ export default function ForYouScreen() {
           ))}
         </ScrollView>
       </SafeAreaView>
+
+      <TuneAlgorithmSheet visible={tuningOpen} onClose={() => setTuningOpen(false)} />
     </ThemedView>
   );
 }
@@ -111,6 +131,10 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 22,
   },
+  headerActions: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
   searchButton: {
     width: 36,
     height: 36,
@@ -118,6 +142,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(255,255,255,0.05)',
+  },
+  pillWrap: {
+    paddingHorizontal: Spacing.four,
+    marginBottom: Spacing.two,
   },
   scrollContent: {
     paddingBottom: Spacing.six,

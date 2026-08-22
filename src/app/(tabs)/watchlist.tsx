@@ -1,17 +1,18 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, View } from 'react-native';
+import { FlatList, Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FilterChip } from '@/components/filter-chip';
 import { PosterCard } from '@/components/poster-card';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
-import { Spacing } from '@/constants/theme';
-import { getMovieDetails, getTvDetails, type MediaType } from '@/api/tmdb';
+import { Colors, Spacing } from '@/constants/theme';
+import { getMovieDetails, getTvDetails, isShowFinished, type MediaType } from '@/api/tmdb';
 import { getFollowedShows, getWatchedMovies, getWatchlist } from '@/db/queries';
-import { computeEpisodeProgress, useWatchedEpisodeCounts, type WatchStatus } from '@/lib/watch-status';
+import { computeEpisodeProgress, deriveShowStatus, useWatchedEpisodeCounts, type WatchStatus } from '@/lib/watch-status';
 
 interface Entry {
   id: number;
@@ -51,11 +52,15 @@ function useWatchlistEntries() {
       const followedShow = followed.find((s) => s.id === id);
       const watchlistEntry = watchlistTv.find((w) => w.tmdbId === id);
       const progress = computeEpisodeProgress(details.seasons, watchedCounts[i] ?? 0);
-      const status: WatchStatus = followedShow
-        ? progress >= 100 && details.seasons.some((s) => s.season_number > 0)
-          ? 'completed'
-          : 'watching'
-        : 'planned';
+      const totalEpisodes = details.seasons.filter((s) => s.season_number > 0).reduce((sum, s) => sum + s.episode_count, 0);
+      const status =
+        deriveShowStatus({
+          followed: !!followedShow,
+          watchlisted: true,
+          watchedCount: watchedCounts[i] ?? 0,
+          totalEpisodes,
+          finished: isShowFinished(details),
+        }) ?? 'planned';
       list.push({
         id,
         type: 'tv',
@@ -95,7 +100,12 @@ function useWatchlistEntries() {
 }
 
 type TypeFilter = 'all' | MediaType;
-type StatusFilter = WatchStatus | 'all';
+// 'not-started' isn't a WatchStatus — it's a progress-based cut across statuses. A watchlist-only
+// title is always 0% (that's exactly what "planned" means), but a show you've followed without
+// watching anything yet also sits at 0% while showing "watching" everywhere else in the app. This
+// filter is the only place that distinction ("have I actually pressed play?") matters, so it's
+// implemented as a special case in the filter predicate below rather than a real status value.
+type StatusFilter = WatchStatus | 'all' | 'not-started';
 type SortKey = 'recent' | 'alpha' | 'rating' | 'progress';
 
 const typeOptions: { key: TypeFilter; label: string }[] = [
@@ -106,8 +116,10 @@ const typeOptions: { key: TypeFilter; label: string }[] = [
 
 const statusOptions: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'Any status' },
+  { key: 'not-started', label: 'Not Started' },
   { key: 'watching', label: 'Watching' },
   { key: 'completed', label: 'Completed' },
+  { key: 'tbc', label: 'TBC' },
   { key: 'planned', label: 'Planned' },
 ];
 
@@ -125,6 +137,7 @@ export default function WatchlistScreen() {
   const [type, setType] = useState<TypeFilter>('all');
   const [status, setStatus] = useState<StatusFilter>('all');
   const [sort, setSort] = useState<SortKey>('recent');
+  const [showFilters, setShowFilters] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -136,13 +149,17 @@ export default function WatchlistScreen() {
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { all: entries.length };
-    for (const e of entries) counts[e.status] = (counts[e.status] ?? 0) + 1;
+    for (const e of entries) {
+      counts[e.status] = (counts[e.status] ?? 0) + 1;
+      if (e.progress === 0) counts['not-started'] = (counts['not-started'] ?? 0) + 1;
+    }
     return counts;
   }, [entries]);
 
   const filtered = useMemo(() => {
     const list = entries.filter((e) => {
       if (type !== 'all' && e.type !== type) return false;
+      if (status === 'not-started') return e.progress === 0;
       if (status !== 'all' && e.status !== status) return false;
       return true;
     });
@@ -152,6 +169,11 @@ export default function WatchlistScreen() {
     if (sort === 'recent') list.sort((a, b) => b.sortDate.localeCompare(a.sortDate));
     return list;
   }, [entries, type, status, sort]);
+
+  function clearWatchlistFilters() {
+    setStatus('all');
+    setSort('recent');
+  }
 
   return (
     <ThemedView style={styles.container}>
@@ -166,25 +188,59 @@ export default function WatchlistScreen() {
             {typeOptions.map((option) => (
               <FilterChip key={option.key} label={option.label} active={type === option.key} onPress={() => setType(option.key)} />
             ))}
+            <Pressable
+              onPress={() => setShowFilters((v) => !v)}
+              style={[styles.filtersButton, (showFilters || status !== 'all') && styles.filtersButtonActive]}>
+              <Ionicons name="options-outline" size={14} color={Colors.dark.text} />
+              <ThemedText type="smallBold">Filters</ThemedText>
+              {status !== 'all' && (
+                <View style={styles.filterCount}>
+                  <ThemedText type="small" style={{ color: Colors.dark.primaryForeground, fontSize: 10 }}>
+                    1
+                  </ThemedText>
+                </View>
+              )}
+            </Pressable>
           </View>
 
-          <View style={styles.chipRow}>
-            {statusOptions.map((option) => (
-              <FilterChip
-                key={option.key}
-                size="sm"
-                label={statusCounts[option.key] ? `${option.label} · ${statusCounts[option.key]}` : option.label}
-                active={status === option.key}
-                onPress={() => setStatus(option.key)}
-              />
-            ))}
-          </View>
+          {showFilters && (
+            <View style={styles.filterPanel}>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
+                STATUS
+              </ThemedText>
+              <View style={styles.chipRow}>
+                {statusOptions.map((option) => (
+                  <FilterChip
+                    key={option.key}
+                    size="sm"
+                    label={statusCounts[option.key] ? `${option.label} · ${statusCounts[option.key]}` : option.label}
+                    active={status === option.key}
+                    onPress={() => setStatus(option.key)}
+                  />
+                ))}
+              </View>
 
-          <View style={styles.chipRow}>
-            {sortOptions.map((option) => (
-              <FilterChip key={option.key} size="sm" label={option.label} active={sort === option.key} onPress={() => setSort(option.key)} />
-            ))}
-          </View>
+              <ThemedText type="small" themeColor="textSecondary" style={styles.filterLabel}>
+                SORT BY
+              </ThemedText>
+              <View style={styles.chipRow}>
+                {sortOptions.map((option) => (
+                  <FilterChip key={option.key} size="sm" label={option.label} active={sort === option.key} onPress={() => setSort(option.key)} />
+                ))}
+              </View>
+
+              <View style={styles.filterPanelFooter}>
+                <Pressable onPress={clearWatchlistFilters}>
+                  <ThemedText type="linkPrimary">Clear all filters</ThemedText>
+                </Pressable>
+                <Pressable style={styles.saveFiltersButton} onPress={() => setShowFilters(false)}>
+                  <ThemedText type="smallBold" style={{ color: Colors.dark.primaryForeground }}>
+                    Save
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
+          )}
         </View>
 
         <FlatList
@@ -204,7 +260,7 @@ export default function WatchlistScreen() {
           }
           renderItem={({ item }) => (
             <View style={styles.gridItem}>
-              <PosterCard id={item.id} type={item.type} title={item.title} posterPath={item.posterPath} status={item.status} progress={item.progress} size="sm" fill />
+              <PosterCard id={item.id} type={item.type} title={item.title} posterPath={item.posterPath} status={item.status} size="sm" fill />
             </View>
           )}
         />
@@ -229,6 +285,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.two,
+    alignItems: 'center',
+  },
+  filtersButton: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: Colors.dark.cosmicSurface,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: 6,
+  },
+  filtersButtonActive: {
+    borderColor: 'rgba(139, 92, 246, 0.5)',
+    backgroundColor: 'rgba(139, 92, 246, 0.15)',
+  },
+  filterCount: {
+    backgroundColor: Colors.dark.primary,
+    borderRadius: 999,
+    paddingHorizontal: 5,
+  },
+  filterPanel: {
+    borderRadius: Spacing.three,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    backgroundColor: 'rgba(15, 15, 26, 0.5)',
+    padding: Spacing.three,
+    gap: Spacing.two,
+  },
+  filterLabel: {
+    fontSize: 11,
+    letterSpacing: 0.5,
+  },
+  filterPanelFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  saveFiltersButton: {
+    borderRadius: 999,
+    backgroundColor: Colors.dark.primary,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
   },
   gridContent: {
     paddingHorizontal: Spacing.four,

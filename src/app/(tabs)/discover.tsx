@@ -11,6 +11,7 @@ import { PosterSkeleton } from '@/components/poster-skeleton';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { Colors, Spacing } from '@/constants/theme';
+import { useWatchedTitleKeys, watchedTitleKey } from '@/lib/watch-status';
 import { discoverTitles, getGenreOptions, type DiscoverItem, type DiscoverSort, type DiscoverType } from '@/api/tmdb';
 
 const typeOptions: { key: DiscoverType; label: string }[] = [
@@ -57,24 +58,25 @@ export default function DiscoverScreen() {
     getNextPageParam: (last) => (last.page < last.totalPages ? last.page + 1 : undefined),
   });
 
+  const watchedKeys = useWatchedTitleKeys();
+
+  /** Deduped across pages, and with anything already watched dropped — Discover is for titles you
+   *  haven't seen, so a watched movie or a series you've started doesn't belong in the grid. */
   const items: DiscoverItem[] = useMemo(() => {
     const seen = new Set<string>();
     return (result.data?.pages ?? []).flatMap((p) => p.items).filter((item) => {
-      const key = `${item.type}-${item.id}`;
-      if (seen.has(key)) return false;
+      const key = watchedTitleKey(item.type, item.id);
+      if (seen.has(key) || watchedKeys.has(key)) return false;
       seen.add(key);
       return true;
     });
-  }, [result.data]);
+  }, [result.data, watchedKeys]);
 
   function toggleGenre(id: number) {
     setSelectedGenres((prev) => (prev.includes(id) ? prev.filter((g) => g !== id) : [...prev, id]));
   }
 
-  const hasFilters = query !== '' || type !== 'all' || selectedGenres.length > 0 || sort !== 'popularity';
-
-  function clearFilters() {
-    setQuery('');
+  function clearDiscoverFilters() {
     setType('all');
     setSort('popularity');
     setSelectedGenres([]);
@@ -149,13 +151,18 @@ export default function DiscoverScreen() {
                   />
                 ))}
               </View>
-            </View>
-          )}
 
-          {hasFilters && (
-            <Pressable onPress={clearFilters}>
-              <ThemedText type="linkPrimary">Clear all filters</ThemedText>
-            </Pressable>
+              <View style={styles.filterPanelFooter}>
+                <Pressable onPress={clearDiscoverFilters}>
+                  <ThemedText type="linkPrimary">Clear all filters</ThemedText>
+                </Pressable>
+                <Pressable style={styles.saveFiltersButton} onPress={() => setShowFilters(false)}>
+                  <ThemedText type="smallBold" style={{ color: Colors.dark.primaryForeground }}>
+                    Save
+                  </ThemedText>
+                </Pressable>
+              </View>
+            </View>
           )}
         </View>
 
@@ -177,7 +184,7 @@ export default function DiscoverScreen() {
             ) : (
               <View style={styles.empty}>
                 <ThemedText type="default" themeColor="textSecondary">
-                  No matches out there. Try a different search or loosen your filters.
+                  No unwatched matches out there. Try a different search or loosen your filters.
                 </ThemedText>
               </View>
             )
@@ -268,6 +275,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: Spacing.two,
+  },
+  filterPanelFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  saveFiltersButton: {
+    borderRadius: 999,
+    backgroundColor: Colors.dark.primary,
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.one + 2,
   },
   gridContent: {
     paddingHorizontal: Spacing.four,

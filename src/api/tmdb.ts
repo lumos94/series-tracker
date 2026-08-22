@@ -14,6 +14,16 @@ export function backdropUrl(path: string | null, size: ImageSize = 'w500') {
   return `${IMAGE_BASE_URL}/${size}${path}`;
 }
 
+export class TmdbError extends Error {
+  status: number;
+
+  constructor(status: number, path: string) {
+    super(`TMDB request failed (${status}): ${path}`);
+    this.name = 'TmdbError';
+    this.status = status;
+  }
+}
+
 async function tmdbFetch<T>(path: string, params: Record<string, string> = {}): Promise<T> {
   if (!API_KEY) {
     throw new Error('Missing EXPO_PUBLIC_TMDB_API_KEY. Add it to .env.local.');
@@ -23,7 +33,7 @@ async function tmdbFetch<T>(path: string, params: Record<string, string> = {}): 
   const response = await fetch(`${BASE_URL}${path}?${query.toString()}`);
 
   if (!response.ok) {
-    throw new Error(`TMDB request failed (${response.status}): ${path}`);
+    throw new TmdbError(response.status, path);
   }
 
   return response.json() as Promise<T>;
@@ -137,6 +147,19 @@ export interface Season {
   poster_path: string | null;
 }
 
+export interface CastMember {
+  id: number;
+  name: string;
+  character: string;
+  profile_path: string | null;
+}
+
+export interface NextEpisodeToAir {
+  air_date: string | null;
+  season_number: number;
+  episode_number: number;
+}
+
 export interface TvDetails {
   id: number;
   name: string;
@@ -144,13 +167,56 @@ export interface TvDetails {
   poster_path: string | null;
   backdrop_path: string | null;
   first_air_date: string | null;
+  last_air_date: string | null;
+  /** TMDB's production status: "Returning Series" | "Ended" | "Canceled" | "In Production" | "Planned" | "Pilot". */
+  status: string | null;
+  in_production: boolean;
   vote_average: number;
   genres: { id: number; name: string }[];
   seasons: Season[];
+  cast: CastMember[];
+  next_episode_to_air: NextEpisodeToAir | null;
+}
+
+/**
+ * Whether a show has finished airing for good. "Ended" and "Canceled" are final; everything else
+ * ("Returning Series", "In Production", …) means more episodes are expected, so a viewer who has
+ * watched everything released so far is caught up rather than done.
+ */
+export function isShowFinished(details: Pick<TvDetails, 'status' | 'in_production'>): boolean {
+  if (details.in_production) return false;
+  return details.status === 'Ended' || details.status === 'Canceled';
+}
+
+interface RawAggregateCastMember {
+  id: number;
+  name: string;
+  profile_path: string | null;
+  roles?: { character: string }[];
+}
+
+interface RawTvDetails extends Omit<TvDetails, 'cast' | 'last_air_date' | 'status' | 'in_production'> {
+  aggregate_credits?: { cast: RawAggregateCastMember[] };
+  last_air_date?: string | null;
+  status?: string | null;
+  in_production?: boolean;
 }
 
 export async function getTvDetails(id: number): Promise<TvDetails> {
-  return tmdbFetch<TvDetails>(`/tv/${id}`);
+  const raw = await tmdbFetch<RawTvDetails>(`/tv/${id}`, { append_to_response: 'aggregate_credits' });
+  const { aggregate_credits, ...rest } = raw;
+  return {
+    ...rest,
+    last_air_date: rest.last_air_date ?? null,
+    status: rest.status ?? null,
+    in_production: rest.in_production ?? false,
+    cast: (aggregate_credits?.cast ?? []).map((member) => ({
+      id: member.id,
+      name: member.name,
+      character: member.roles?.[0]?.character ?? '',
+      profile_path: member.profile_path,
+    })),
+  };
 }
 
 export interface SeasonDetails {
@@ -162,6 +228,65 @@ export interface SeasonDetails {
 
 export async function getSeasonDetails(tvId: number, seasonNumber: number): Promise<SeasonDetails> {
   return tmdbFetch<SeasonDetails>(`/tv/${tvId}/season/${seasonNumber}`);
+}
+
+export interface TrailerLink {
+  key: string;
+  name: string;
+  url: string;
+}
+
+interface RawVideo {
+  key: string;
+  name: string;
+  site: string;
+  type: string;
+  official?: boolean;
+}
+
+function normalizeVideos(raw: RawVideo[]): TrailerLink[] {
+  return raw
+    .filter((v) => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser'))
+    .sort((a, b) => Number(b.official ?? false) - Number(a.official ?? false))
+    .map((v) => ({ key: v.key, name: v.name, url: `https://www.youtube.com/watch?v=${v.key}` }));
+}
+
+export interface GuestStar {
+  id: number;
+  name: string;
+  character: string;
+  profile_path: string | null;
+}
+
+export interface EpisodeDetails extends Episode {
+  vote_average: number;
+  vote_count: number;
+  guest_stars: GuestStar[];
+  videos: TrailerLink[];
+}
+
+interface RawEpisodeDetails extends Episode {
+  vote_average: number;
+  vote_count: number;
+  credits?: { guest_stars?: GuestStar[] };
+  videos?: { results: RawVideo[] };
+}
+
+export async function getEpisodeDetails(
+  tvId: number,
+  seasonNumber: number,
+  episodeNumber: number,
+): Promise<EpisodeDetails> {
+  const raw = await tmdbFetch<RawEpisodeDetails>(
+    `/tv/${tvId}/season/${seasonNumber}/episode/${episodeNumber}`,
+    { append_to_response: 'credits,videos' },
+  );
+  const { credits, videos, ...rest } = raw;
+  return {
+    ...rest,
+    guest_stars: credits?.guest_stars ?? [],
+    videos: normalizeVideos(videos?.results ?? []),
+  };
 }
 
 export interface MovieDetails {
@@ -178,6 +303,18 @@ export interface MovieDetails {
 
 export async function getMovieDetails(id: number): Promise<MovieDetails> {
   return tmdbFetch<MovieDetails>(`/movie/${id}`);
+}
+
+export async function getVideos(id: number, type: MediaType): Promise<TrailerLink[]> {
+  const path = type === 'tv' ? `/tv/${id}/videos` : `/movie/${id}/videos`;
+  const res = await tmdbFetch<{ results: RawVideo[] }>(path);
+  return normalizeVideos(res.results);
+}
+
+export async function getExternalIds(id: number, type: MediaType): Promise<{ imdb_id: string | null }> {
+  const path = type === 'tv' ? `/tv/${id}/external_ids` : `/movie/${id}/external_ids`;
+  const res = await tmdbFetch<{ imdb_id: string | null }>(path);
+  return { imdb_id: res.imdb_id ?? null };
 }
 
 // --- Trending ---
