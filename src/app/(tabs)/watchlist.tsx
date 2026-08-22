@@ -100,7 +100,12 @@ function useWatchlistEntries() {
 }
 
 type TypeFilter = 'all' | MediaType;
-type StatusFilter = WatchStatus | 'all';
+// 'not-started' isn't a WatchStatus — it's a progress-based cut across statuses. A watchlist-only
+// title is always 0% (that's exactly what "planned" means), but a show you've followed without
+// watching anything yet also sits at 0% while showing "watching" everywhere else in the app. This
+// filter is the only place that distinction ("have I actually pressed play?") matters, so it's
+// implemented as a special case in the filter predicate below rather than a real status value.
+type StatusFilter = WatchStatus | 'all' | 'not-started';
 type SortKey = 'recent' | 'alpha' | 'rating' | 'progress';
 
 const typeOptions: { key: TypeFilter; label: string }[] = [
@@ -111,6 +116,7 @@ const typeOptions: { key: TypeFilter; label: string }[] = [
 
 const statusOptions: { key: StatusFilter; label: string }[] = [
   { key: 'all', label: 'Any status' },
+  { key: 'not-started', label: 'Not Started' },
   { key: 'watching', label: 'Watching' },
   { key: 'completed', label: 'Completed' },
   { key: 'tbc', label: 'TBC' },
@@ -143,13 +149,17 @@ export default function WatchlistScreen() {
 
   const statusCounts = useMemo(() => {
     const counts: Record<string, number> = { all: entries.length };
-    for (const e of entries) counts[e.status] = (counts[e.status] ?? 0) + 1;
+    for (const e of entries) {
+      counts[e.status] = (counts[e.status] ?? 0) + 1;
+      if (e.progress === 0) counts['not-started'] = (counts['not-started'] ?? 0) + 1;
+    }
     return counts;
   }, [entries]);
 
   const filtered = useMemo(() => {
     const list = entries.filter((e) => {
       if (type !== 'all' && e.type !== type) return false;
+      if (status === 'not-started') return e.progress === 0;
       if (status !== 'all' && e.status !== status) return false;
       return true;
     });

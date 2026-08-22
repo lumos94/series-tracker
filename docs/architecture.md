@@ -21,7 +21,7 @@ Five bottom tabs (`src/components/app-tabs.tsx`, native `NativeTabs`; `app-tabs.
 
 | Route | File | Purpose |
 |---|---|---|
-| Home | `src/app/(tabs)/index.tsx` | Hero, "Up Next" episode per followed show, For You teaser, stats teaser |
+| Home | `src/app/(tabs)/index.tsx` | Hero (the most recently *watched* followed show, not most recently followed), "Up Next" episode per followed show (only shows with an aired, unwatched episode appear — no upcoming-episode countdown here), For You teaser, stats teaser |
 | For You | `src/app/(tabs)/for-you.tsx` | Continue Watching row + personalized recommendation sections |
 | Discover | `src/app/(tabs)/discover.tsx` | Search + genre/sort filtering, infinite-scroll grid; already-watched titles are filtered out |
 | Watchlist | `src/app/(tabs)/watchlist.tsx` | Unified grid of followed shows + watched movies + watchlist-only items, with type/status/sort filter chips |
